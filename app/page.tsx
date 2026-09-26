@@ -79,7 +79,7 @@ type OptionPair = {
   put?: OptionRow;
 };
 
-type View = 'chain' | 'strategies' | 'covered-call';
+type View = 'chain' | 'strategies' | 'covered-call' | 'bull-call-spread';
 
 type CoveredCallItem = {
   id: string;
@@ -95,6 +95,31 @@ type CoveredCallItem = {
   ytmPercent: number;
   hedgePercent: number;
   distanceToMaxProfitPercent: number;
+  blackScholesPrice: number;
+};
+
+type BullCallSpreadItem = {
+  id: string;
+  activeTrading: boolean;
+  longTicker: string;
+  shortTicker: string;
+  longLast: number;
+  shortLast: number;
+  longStrike: number;
+  shortStrike: number;
+  longOpenInterest: number;
+  shortOpenInterest: number;
+  longAsk: number;
+  longAskVolume: number;
+  shortBid: number;
+  shortBidVolume: number;
+  breakEven: number;
+  maxReturnPercent: number;
+  maxLoss: number;
+  ytmPercent: number;
+  hedgePercent: number;
+  distanceToMaxProfitPercent: number;
+  riskReward: number;
   blackScholesPrice: number;
 };
 
@@ -122,6 +147,7 @@ const decimal = new Intl.NumberFormat('fa-IR', {
 
 const STOCK_BUY_FEE = 0.003712;
 const ETF_BUY_FEE = 0.00232;
+const OPTION_BUY_FEE = 0.00103;
 const OPTION_SELL_FEE = 0.00103;
 const OPTION_EXERCISE_FEE = 0.0005;
 const STOCK_SETTLEMENT_TAX = 0.005;
@@ -253,6 +279,96 @@ const coveredCallColumns = coveredCallColumn.columns([
   coveredCallColumn.accessor('breakEven', {
     header: 'قیمت سر به سر',
     cell: (context) => formatNumber(Math.round(context.getValue())),
+  }),
+]);
+
+const bullCallColumn = createColumnHelper<typeof coveredCallFeatures, BullCallSpreadItem>();
+const bullCallColumns = bullCallColumn.columns([
+  bullCallColumn.accessor('longTicker', {
+    header: 'کال خریداری‌شده',
+    cell: (context) => <strong className="text-blue-800">{normalizePersian(context.getValue())}</strong>,
+  }),
+  bullCallColumn.accessor('shortTicker', {
+    header: 'کال فروخته‌شده',
+    cell: (context) => <strong className="text-amber-800">{normalizePersian(context.getValue())}</strong>,
+  }),
+  bullCallColumn.accessor('ytmPercent', {
+    header: 'YTM مؤثر سالانه',
+    cell: (context) => <strong className="text-emerald-700">{formatPercent(context.getValue())}</strong>,
+  }),
+  bullCallColumn.accessor('riskReward', {
+    header: 'R/R',
+    cell: (context) => <strong>{Number.isFinite(context.getValue()) ? decimal.format(context.getValue()) : '—'}</strong>,
+  }),
+  bullCallColumn.accessor('hedgePercent', {
+    header: 'فاصله تا سر به سر',
+    cell: (context) => <span className="risk-chip">{formatPercent(context.getValue())}</span>,
+  }),
+  bullCallColumn.accessor('distanceToMaxProfitPercent', {
+    header: 'فاصله تا حداکثر بازده',
+    cell: (context) => <span className="target-chip">{formatPercent(context.getValue())}</span>,
+  }),
+  bullCallColumn.accessor('maxReturnPercent', {
+    header: 'حداکثر بازده',
+    cell: (context) => <strong className={context.getValue() >= 0 ? 'text-emerald-700' : 'text-rose-700'}>{formatPercent(context.getValue())}</strong>,
+  }),
+  bullCallColumn.accessor('maxLoss', {
+    header: 'حداکثر ضرر',
+    cell: (context) => <strong className="text-rose-700">{formatNumber(Math.round(context.getValue()))}</strong>,
+  }),
+  bullCallColumn.accessor('blackScholesPrice', {
+    header: 'ارزش بلک–شولز اسپرد',
+    cell: (context) => formatNumber(Math.round(context.getValue())),
+  }),
+  bullCallColumn.accessor('activeTrading', {
+    header: 'وضعیت معامله',
+    cell: (context) => context.getValue()
+      ? <Badge className="market-active"><ShieldCheck /> هر دو پایه فعال</Badge>
+      : <Badge className="market-inactive"><ShieldX /> خرید و فروش غیرفعال</Badge>,
+  }),
+  bullCallColumn.accessor('breakEven', {
+    header: 'قیمت سر به سر',
+    cell: (context) => formatNumber(Math.round(context.getValue())),
+  }),
+  bullCallColumn.accessor('longLast', {
+    header: 'آخرین کال خرید',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  bullCallColumn.accessor('shortLast', {
+    header: 'آخرین کال فروش',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  bullCallColumn.accessor('longStrike', {
+    header: 'اعمال خرید',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  bullCallColumn.accessor('shortStrike', {
+    header: 'اعمال فروش',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  bullCallColumn.accessor('longOpenInterest', {
+    header: 'موقعیت باز خرید',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  bullCallColumn.accessor('shortOpenInterest', {
+    header: 'موقعیت باز فروش',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  bullCallColumn.accessor('longAsk', {
+    header: 'Ask کال خرید',
+    cell: (context) => <span className="quote-ask">{formatNumber(context.getValue())}</span>,
+  }),
+  bullCallColumn.accessor('longAskVolume', {
+    header: 'حجم Ask خرید',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  bullCallColumn.accessor('shortBid', {
+    header: 'Bid کال فروش',
+    cell: (context) => <span className="quote-bid">{formatNumber(context.getValue())}</span>,
+  }),
+  bullCallColumn.accessor('shortBidVolume', {
+    header: 'حجم Bid فروش',
+    cell: (context) => formatNumber(context.getValue()),
   }),
 ]);
 
@@ -642,9 +758,27 @@ export default function Home() {
         </p>
       </section>
       ) : view === 'strategies' ? (
-        <StrategiesView onOpenCoveredCall={() => setView('covered-call')} />
-      ) : (
+        <StrategiesView
+          onOpenCoveredCall={() => setView('covered-call')}
+          onOpenBullCallSpread={() => setView('bull-call-spread')}
+        />
+      ) : view === 'covered-call' ? (
         <CoveredCallView
+          rows={rows}
+          selectedUnderlying={selectedUnderlying}
+          selectedMaturity={selectedMaturity}
+          underlyings={underlyings}
+          onUnderlyingChange={chooseUnderlying}
+          onMaturityChange={setSelectedMaturity}
+          onBack={() => setView('strategies')}
+          loading={loading}
+          error={error}
+          onRetry={() => void loadData(true)}
+          activeBook={activeBook}
+          bookError={bookError}
+        />
+      ) : (
+        <BullCallSpreadView
           rows={rows}
           selectedUnderlying={selectedUnderlying}
           selectedMaturity={selectedMaturity}
@@ -663,7 +797,13 @@ export default function Home() {
   );
 }
 
-function StrategiesView({ onOpenCoveredCall }: { onOpenCoveredCall: () => void }) {
+function StrategiesView({
+  onOpenCoveredCall,
+  onOpenBullCallSpread,
+}: {
+  onOpenCoveredCall: () => void;
+  onOpenBullCallSpread: () => void;
+}) {
   return (
     <section className="mx-auto max-w-[1680px] px-4 py-7 sm:px-6 sm:py-10">
       <div className="mb-7">
@@ -694,6 +834,25 @@ function StrategiesView({ onOpenCoveredCall }: { onOpenCoveredCall: () => void }
             </div>
           </div>
           <ArrowLeft className="size-5 text-emerald-700" />
+        </button>
+
+        <button type="button" className="strategy-card" onClick={onOpenBullCallSpread}>
+          <div className="strategy-icon strategy-icon-blue"><TrendingUp className="size-6" /></div>
+          <div className="flex-1 text-right">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-lg font-black">Bull Call Spread</h3>
+              <Badge className="bg-blue-100 text-blue-800">فعال</Badge>
+            </div>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              خرید کال با اعمال پایین‌تر و فروش کال با اعمال بالاتر؛ وجه فروش، هزینه ورود به اسپرد را کاهش می‌دهد.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2 text-[10px] text-slate-500">
+              <span className="strategy-tag">R/R</span>
+              <span className="strategy-tag">YTM مؤثر</span>
+              <span className="strategy-tag">حداکثر سود و زیان</span>
+            </div>
+          </div>
+          <ArrowLeft className="size-5 text-blue-700" />
         </button>
       </div>
     </section>
@@ -993,6 +1152,345 @@ function CoveredCallView({
         )}
       </div>
     </section>
+  );
+}
+
+function BullCallSpreadView({
+  rows,
+  selectedUnderlying,
+  selectedMaturity,
+  underlyings,
+  onUnderlyingChange,
+  onMaturityChange,
+  onBack,
+  loading,
+  error,
+  onRetry,
+  activeBook,
+  bookError,
+}: {
+  rows: OptionRow[];
+  selectedUnderlying: string;
+  selectedMaturity: string;
+  underlyings: [string, { market: string; openInterest: number }][];
+  onUnderlyingChange: (symbol: string) => void;
+  onMaturityChange: (maturity: string) => void;
+  onBack: () => void;
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
+  activeBook: UnderlyingOrderBook | null;
+  bookError: string;
+}) {
+  const [minimumYtm, setMinimumYtm] = useState('');
+  const [minimumRiskReward, setMinimumRiskReward] = useState('');
+  const [showBlackScholes, setShowBlackScholes] = useState(false);
+  const [volatility, setVolatility] = useState('');
+  const [riskFreeRate, setRiskFreeRate] = useState('');
+  const [dividendYield, setDividendYield] = useState('0');
+  const selectedRows = useMemo(
+    () => rowsForUnderlying(rows, selectedUnderlying),
+    [rows, selectedUnderlying],
+  );
+  const maturities = useMemo(() => {
+    const unique = new Map<string, { key: string; gregorian: string; jalali: string; days: number }>();
+    for (const row of selectedRows) {
+      const key = getMaturityKey(row);
+      unique.set(key, {
+        key,
+        gregorian: row.maturity,
+        jalali: row.maturityJalali,
+        days: row.daysToMaturity,
+      });
+    }
+    return [...unique.values()].sort((a, b) => a.days - b.days);
+  }, [selectedRows]);
+  const activeMaturity = maturities.find((item) => item.key === selectedMaturity);
+  const volatilityValue = Number.parseFloat(volatility);
+  const riskFreeRateValue = Number.parseFloat(riskFreeRate);
+  const dividendYieldValue = Number.parseFloat(dividendYield);
+  const hasBlackScholesInputs = volatility.trim() !== '' && riskFreeRate.trim() !== '' &&
+    Number.isFinite(volatilityValue) && volatilityValue > 0 &&
+    Number.isFinite(riskFreeRateValue) && Number.isFinite(dividendYieldValue);
+
+  const strategyData = useMemo<BullCallSpreadItem[]>(() => {
+    const calls = selectedRows
+      .filter((row) => row.type === 'call' && getMaturityKey(row) === selectedMaturity)
+      .sort((a, b) => a.strikePrice - b.strikePrice);
+    const combinations: BullCallSpreadItem[] = [];
+    const settlementTax = activeBook?.isEtf ? 0 : STOCK_SETTLEMENT_TAX;
+    const spot = activeBook?.last ?? 0;
+
+    for (let longIndex = 0; longIndex < calls.length; longIndex += 1) {
+      const longCall = calls[longIndex];
+      for (let shortIndex = longIndex + 1; shortIndex < calls.length; shortIndex += 1) {
+        const shortCall = calls[shortIndex];
+        if (shortCall.strikePrice <= longCall.strikePrice) continue;
+
+        const longCost = longCall.ask * (1 + OPTION_BUY_FEE);
+        const shortCredit = shortCall.bid * (1 - OPTION_SELL_FEE);
+        const netDebit = longCost - shortCredit;
+        const exerciseCosts = longCall.strikePrice * OPTION_EXERCISE_FEE +
+          shortCall.strikePrice * (OPTION_EXERCISE_FEE + settlementTax);
+        const strikeWidth = shortCall.strikePrice - longCall.strikePrice;
+        const maxProfit = strikeWidth - netDebit - exerciseCosts;
+        const maxLoss = Math.max(netDebit, 0);
+        const breakEven = longCall.strikePrice + netDebit +
+          longCall.strikePrice * OPTION_EXERCISE_FEE;
+        const maxReturnPercent = maxLoss > 0 ? (maxProfit / maxLoss) * 100 : Number.NaN;
+        const returnFactor = maxLoss > 0 ? 1 + maxProfit / maxLoss : 0;
+        const ytmPercent = longCall.daysToMaturity > 0 && returnFactor > 0
+          ? (Math.pow(returnFactor, 365 / longCall.daysToMaturity) - 1) * 100
+          : Number.NaN;
+        const riskReward = maxLoss > 0 ? maxProfit / maxLoss : Number.NaN;
+        const hedgePercent = spot > 0 ? ((spot - breakEven) / spot) * 100 : Number.NaN;
+        const distanceToMaxProfitPercent = spot > 0
+          ? ((shortCall.strikePrice - spot) / spot) * 100
+          : Number.NaN;
+        const blackScholesPrice = hasBlackScholesInputs
+          ? blackScholesCall(
+            spot,
+            longCall.strikePrice,
+            longCall.daysToMaturity / 365,
+            riskFreeRateValue / 100,
+            volatilityValue / 100,
+            dividendYieldValue / 100,
+          ) - blackScholesCall(
+            spot,
+            shortCall.strikePrice,
+            shortCall.daysToMaturity / 365,
+            riskFreeRateValue / 100,
+            volatilityValue / 100,
+            dividendYieldValue / 100,
+          )
+          : Number.NaN;
+        const activeTrading = longCall.ask > 0 && longCall.askVolume > 0 &&
+          longCall.bid > 0 && longCall.bidVolume > 0 &&
+          shortCall.bid > 0 && shortCall.bidVolume > 0 &&
+          shortCall.ask > 0 && shortCall.askVolume > 0;
+
+        combinations.push({
+          id: `${longCall.id}-${shortCall.id}`,
+          activeTrading,
+          longTicker: longCall.ticker,
+          shortTicker: shortCall.ticker,
+          longLast: longCall.lastPrice,
+          shortLast: shortCall.lastPrice,
+          longStrike: longCall.strikePrice,
+          shortStrike: shortCall.strikePrice,
+          longOpenInterest: longCall.openInterest,
+          shortOpenInterest: shortCall.openInterest,
+          longAsk: longCall.ask,
+          longAskVolume: longCall.askVolume,
+          shortBid: shortCall.bid,
+          shortBidVolume: shortCall.bidVolume,
+          breakEven,
+          maxReturnPercent,
+          maxLoss,
+          ytmPercent,
+          hedgePercent,
+          distanceToMaxProfitPercent,
+          riskReward,
+          blackScholesPrice,
+        });
+      }
+    }
+    return combinations.sort((a, b) =>
+      Number(b.activeTrading) - Number(a.activeTrading) || b.riskReward - a.riskReward,
+    );
+  }, [
+    activeBook,
+    dividendYieldValue,
+    hasBlackScholesInputs,
+    riskFreeRateValue,
+    selectedMaturity,
+    selectedRows,
+    volatilityValue,
+  ]);
+
+  const minimumYtmValue = Number.parseFloat(minimumYtm);
+  const minimumRiskRewardValue = Number.parseFloat(minimumRiskReward);
+  const filteredStrategyData = useMemo(() => strategyData.filter((item) =>
+    (!Number.isFinite(minimumYtmValue) || item.ytmPercent >= minimumYtmValue) &&
+    (!Number.isFinite(minimumRiskRewardValue) || item.riskReward >= minimumRiskRewardValue),
+  ), [minimumRiskRewardValue, minimumYtmValue, strategyData]);
+  const table = useTable({
+    features: coveredCallFeatures,
+    columns: bullCallColumns,
+    data: filteredStrategyData,
+  });
+  const activeCount = strategyData.filter((item) => item.activeTrading).length;
+
+  return (
+    <section className="mx-auto max-w-[1680px] px-4 py-5 sm:px-6 sm:py-7">
+      <button type="button" className="mb-4 inline-flex items-center gap-1 text-xs font-bold text-muted-foreground hover:text-blue-700" onClick={onBack}>
+        بازگشت به استراتژی‌ها <ArrowLeft className="size-3.5 rotate-180" />
+      </button>
+
+      <div className="strategy-hero bull-call-hero">
+        <div className="strategy-icon strategy-icon-blue"><TrendingUp className="size-6" /></div>
+        <div className="flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl font-black tracking-tight">Bull Call Spread</h2>
+            <Badge className="bg-blue-100 text-blue-800">اسپرد صعودی کال</Badge>
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">خرید کال نزدیک‌تر و فروش کال دورتر در تمام ترکیب‌های همان سررسید</p>
+        </div>
+        <div className="text-left tabular-nums" dir="ltr">
+          <p className="text-[10px] text-muted-foreground">آخرین معامله {normalizePersian(selectedUnderlying)}</p>
+          <p className="mt-1 text-2xl font-black">{formatNumber(activeBook?.last)}</p>
+          <p className="mt-0.5 text-[9px] text-muted-foreground">زمان بازار {formatMarketTime(activeBook?.marketTime)}</p>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-[220px_1fr_140px_140px_auto] xl:items-end">
+        <div>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <p className="text-[11px] font-bold text-muted-foreground">۱. انتخاب نماد</p>
+            <button
+              type="button"
+              className={`black-scholes-trigger ${showBlackScholes ? 'black-scholes-trigger-active' : ''}`}
+              onClick={() => setShowBlackScholes((current) => !current)}
+              aria-expanded={showBlackScholes}
+            >
+              <Calculator className="size-3.5" /> بلک–شولز
+            </button>
+          </div>
+          <NativeSelect value={selectedUnderlying} onChange={(event) => onUnderlyingChange(event.target.value)} className="w-full">
+            {underlyings.map(([symbol, info]) => (
+              <NativeSelectOption key={symbol} value={symbol}>{normalizePersian(symbol)} — {info.market}</NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+        <div className="min-w-0">
+          <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">۲. انتخاب سررسید</p>
+          <div className="maturity-tabs compact-maturity-tabs !p-0" role="tablist" aria-label="سررسید Bull Call Spread">
+            {maturities.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={selectedMaturity === item.key}
+                className={`maturity-tab ${selectedMaturity === item.key ? 'maturity-tab-active' : ''}`}
+                onClick={() => onMaturityChange(item.key)}
+              >
+                <CalendarDays className="size-4" />
+                <span className="font-bold">{item.jalali || item.gregorian}</span>
+                <span className="tab-days">{number.format(item.days)} روز</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <StrategyFilterInput label="حداقل YTM مؤثر" value={minimumYtm} onChange={setMinimumYtm} suffix="٪" />
+        <StrategyFilterInput label="حداقل R/R" value={minimumRiskReward} onChange={setMinimumRiskReward} suffix="×" />
+        <div className="flex gap-2">
+          <MiniStatCard label="اسپرد فعال" value={activeCount} tone="green" />
+          <MiniStatCard label="نتیجه فیلتر" value={filteredStrategyData.length} tone="slate" />
+        </div>
+      </div>
+
+      {showBlackScholes && (
+        <div className="black-scholes-panel mt-3">
+          <div className="flex min-w-52 items-center gap-2">
+            <div className="strategy-icon !h-9 !w-9 !rounded-lg"><Calculator className="size-4" /></div>
+            <div>
+              <p className="text-xs font-black">ورودی‌های بلک–شولز اسپرد</p>
+              <p className="mt-0.5 text-[10px] text-muted-foreground">ارزش کال خرید منهای ارزش کال فروش محاسبه می‌شود.</p>
+            </div>
+          </div>
+          <BlackScholesInput label="نوسان سالانه" value={volatility} onChange={setVolatility} placeholder="مثلاً ۴۵" />
+          <BlackScholesInput label="نرخ بدون ریسک" value={riskFreeRate} onChange={setRiskFreeRate} placeholder="مثلاً ۳۰" />
+          <BlackScholesInput label="بازده نقدی" value={dividendYield} onChange={setDividendYield} placeholder="۰" />
+          <div className={`bs-status ${hasBlackScholesInputs ? 'bs-status-ready' : ''}`}>
+            {hasBlackScholesInputs ? 'ارزش نظری اسپرد محاسبه شد' : 'نوسان و نرخ بدون ریسک را وارد کنید'}
+          </div>
+        </div>
+      )}
+
+      {bookError && <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">{bookError} محاسبات فاصله قیمتی تا دریافت قیمت معتبر انجام نمی‌شود.</div>}
+
+      <div className="strategy-table-panel mt-4">
+        {error ? <ErrorState message={error} onRetry={onRetry} /> : loading ? <LoadingChain /> : (
+          <div className="max-h-[66vh] overflow-auto">
+            <Table className="min-w-[2600px] text-xs">
+              <TableHeader className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur">
+                {table.getHeaderGroups().map((headerGroup) => (
+                  <TableRow key={headerGroup.id} className="hover:bg-transparent">
+                    {headerGroup.headers.map((header) => {
+                      const sorted = header.column.getIsSorted();
+                      return (
+                        <TableHead key={header.id} className="h-11 px-2 text-center">
+                          {header.isPlaceholder ? null : (
+                            <button
+                              type="button"
+                              className="mx-auto inline-flex h-full items-center gap-1.5 font-bold hover:text-blue-700"
+                              onClick={header.column.getToggleSortingHandler()}
+                            >
+                              <table.FlexRender header={header} />
+                              <ArrowUpDown className={`size-3.5 ${sorted ? 'text-blue-700' : 'opacity-25'}`} />
+                              {sorted && <span className="text-[9px] text-blue-700">{sorted === 'asc' ? '↑' : '↓'}</span>}
+                            </button>
+                          )}
+                        </TableHead>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {table.getRowModel().rows.map((row) => (
+                  <TableRow key={row.id} className={row.original.activeTrading ? '' : 'inactive-strategy-row'}>
+                    {row.getAllCells().map((cell) => (
+                      <TableCell key={cell.id} className="h-12 border-x border-slate-100 px-2 text-center tabular-nums">
+                        <table.FlexRender cell={cell} />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        {!loading && !error && (
+          <div className="strategy-formula-note">
+            <CircleDollarSign className="size-4 shrink-0" />
+            کال پایین‌تر با Ask خرید و کال بالاتر با Bid فروخته می‌شود؛ اعتبار خالص فروش کال مستقیماً از هزینه خرید کم شده است. حداکثر ضرر برابر بدهی خالص ورود و R/R برابر حداکثر سود تقسیم بر حداکثر ضرر است. کارمزد خرید و فروش آپشن، اعمال و مالیات تسویه سهام در محاسبات لحاظ شده‌اند.
+            ردیف خاکستری یعنی حداقل یکی از دو کال دفتر سفارش دوطرفه فعال ندارد.
+            {activeMaturity && <strong className="mr-auto whitespace-nowrap">سررسید: {activeMaturity.jalali || activeMaturity.gregorian}</strong>}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function StrategyFilterInput({
+  label,
+  value,
+  onChange,
+  suffix,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  suffix: string;
+}) {
+  return (
+    <div>
+      <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">{label}</p>
+      <div className="relative">
+        <Input
+          type="number"
+          inputMode="decimal"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className="h-10 bg-white pl-8 text-left tabular-nums"
+          dir="ltr"
+          aria-label={label}
+        />
+        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">{suffix}</span>
+      </div>
+    </div>
   );
 }
 

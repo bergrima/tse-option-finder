@@ -318,6 +318,10 @@ button, input, select { font-family: inherit; }
   color: #047857;
 }
 
+.strategy-icon-blue { background: #eff6ff; color: #1d4ed8; }
+
+.bull-call-hero { background: linear-gradient(120deg, white 45%, #eff6ff); }
+
 .strategy-tag {
   border: 1px solid #e2e8f0;
   border-radius: 999px;
