@@ -1074,6 +1074,11 @@ function CoveredCallView({
     columns: coveredCallColumns,
     data: filteredStrategyData,
   });
+  const markedTable = useTable({
+    features: coveredCallFeatures,
+    columns: coveredCallColumns,
+    data: markedStrategyData,
+  });
   const activeCount = strategyData.filter((item) => item.activeTrading).length;
 
   return (
@@ -1193,24 +1198,41 @@ function CoveredCallView({
             </div>
             <Badge className="bg-amber-100 text-amber-900">{number.format(markedStrategyData.length)} مورد</Badge>
           </div>
-          <div className="marked-grid">
-            {markedStrategyData.map((item) => (
-              <article key={item.id} className="marked-card">
-                <div className="flex items-start justify-between gap-3">
-                  <div><strong className="text-sm">{normalizePersian(item.ticker)}</strong><p className="mt-1 text-[10px] text-muted-foreground">اعمال {formatNumber(item.strikePrice)}</p></div>
-                  <button type="button" className="mark-button mark-button-active" onClick={item.toggleMarked} aria-label="حذف از فرصت‌های منتخب"><Star className="size-4" fill="currentColor" /></button>
-                </div>
-                <div className="marked-metrics">
-                  <MarkedMetric label="YTM" value={formatPercent(item.ytmPercent)} tone="green" />
-                  <MarkedMetric label="فاصله سربه‌سر" value={formatPercent(item.hedgePercent)} />
-                  <MarkedMetric label="Bid" value={formatNumber(item.bid)} />
-                  <MarkedMetric label="سربه‌سر" value={formatNumber(Math.round(item.breakEven))} />
-                </div>
-                <div className={`marked-status ${item.activeTrading ? 'marked-status-active' : 'marked-status-inactive'}`}>
-                  {item.activeTrading ? 'بازار فعال' : 'خرید و فروش غیرفعال'}
-                </div>
-              </article>
-            ))}
+          <TableHorizontalControls targetId="covered-call-marked-table-scroll" />
+          <div id="covered-call-marked-table-scroll" className="table-scroll max-h-[42vh]">
+            <Table className="min-w-[1750px] text-xs">
+              <TableHeader className="strategy-table-head marked-table-head">
+                {markedTable.getHeaderGroups().map((headerGroup) => (
+                  <TableRow key={headerGroup.id} className="hover:bg-transparent">
+                    {headerGroup.headers.map((header) => {
+                      const sorted = header.column.getIsSorted();
+                      return (
+                        <TableHead key={header.id} className={`h-11 px-2 text-center ${header.column.id === 'marked' ? 'mark-sticky-head' : ''}`}>
+                          {header.isPlaceholder ? null : (
+                            <button type="button" className="mx-auto inline-flex h-full items-center gap-1.5 font-bold hover:text-amber-700" onClick={header.column.getToggleSortingHandler()}>
+                              <markedTable.FlexRender header={header} />
+                              <ArrowUpDown className={`size-3.5 ${sorted ? 'text-amber-700' : 'opacity-25'}`} />
+                              {sorted && <span className="text-[9px] text-amber-700">{sorted === 'asc' ? '↑' : '↓'}</span>}
+                            </button>
+                          )}
+                        </TableHead>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {markedTable.getRowModel().rows.map((row) => (
+                  <TableRow key={row.id} className={row.original.activeTrading ? 'marked-table-row' : 'inactive-strategy-row'}>
+                    {row.getAllCells().map((cell) => (
+                      <TableCell key={cell.id} className={`h-12 border-x border-amber-100 px-2 text-center tabular-nums ${cell.column.id === 'marked' ? 'mark-sticky-cell' : ''}`}>
+                        <markedTable.FlexRender cell={cell} />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
         </section>
       )}
@@ -1447,6 +1469,11 @@ function BullCallSpreadView({
     columns: bullCallColumns,
     data: filteredStrategyData,
   });
+  const markedTable = useTable({
+    features: coveredCallFeatures,
+    columns: bullCallColumns,
+    data: markedStrategyData,
+  });
   const activeCount = strategyData.filter((item) => item.activeTrading).length;
 
   return (
@@ -1551,29 +1578,41 @@ function BullCallSpreadView({
             </div>
             <Badge className="bg-amber-100 text-amber-900">{number.format(markedStrategyData.length)} مورد</Badge>
           </div>
-          <div className="marked-grid">
-            {markedStrategyData.map((item) => (
-              <article key={item.id} className="marked-card">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <strong className="text-sm text-blue-800">{normalizePersian(item.longTicker)}</strong>
-                    <span className="mx-1.5 text-slate-300">←</span>
-                    <strong className="text-sm text-amber-800">{normalizePersian(item.shortTicker)}</strong>
-                    <p className="mt-1 text-[10px] text-muted-foreground">اعمال {formatNumber(item.longStrike)} / {formatNumber(item.shortStrike)}</p>
-                  </div>
-                  <button type="button" className="mark-button mark-button-active" onClick={item.toggleMarked} aria-label="حذف از فرصت‌های منتخب"><Star className="size-4" fill="currentColor" /></button>
-                </div>
-                <div className="marked-metrics">
-                  <MarkedMetric label="YTM" value={formatPercent(item.ytmPercent)} tone="green" />
-                  <MarkedMetric label="R/R" value={Number.isFinite(item.riskReward) ? decimal.format(item.riskReward) : '—'} />
-                  <MarkedMetric label="Ask خرید" value={formatNumber(item.longAsk)} />
-                  <MarkedMetric label="Bid فروش" value={formatNumber(item.shortBid)} />
-                </div>
-                <div className={`marked-status ${item.activeTrading ? 'marked-status-active' : 'marked-status-inactive'}`}>
-                  {item.activeTrading ? 'هر دو پایه فعال' : 'خرید و فروش غیرفعال'}
-                </div>
-              </article>
-            ))}
+          <TableHorizontalControls targetId="bull-call-marked-table-scroll" />
+          <div id="bull-call-marked-table-scroll" className="table-scroll max-h-[42vh]">
+            <Table className="min-w-[2600px] text-xs">
+              <TableHeader className="strategy-table-head marked-table-head">
+                {markedTable.getHeaderGroups().map((headerGroup) => (
+                  <TableRow key={headerGroup.id} className="hover:bg-transparent">
+                    {headerGroup.headers.map((header) => {
+                      const sorted = header.column.getIsSorted();
+                      return (
+                        <TableHead key={header.id} className={`h-11 px-2 text-center ${header.column.id === 'marked' ? 'mark-sticky-head' : ''}`}>
+                          {header.isPlaceholder ? null : (
+                            <button type="button" className="mx-auto inline-flex h-full items-center gap-1.5 font-bold hover:text-amber-700" onClick={header.column.getToggleSortingHandler()}>
+                              <markedTable.FlexRender header={header} />
+                              <ArrowUpDown className={`size-3.5 ${sorted ? 'text-amber-700' : 'opacity-25'}`} />
+                              {sorted && <span className="text-[9px] text-amber-700">{sorted === 'asc' ? '↑' : '↓'}</span>}
+                            </button>
+                          )}
+                        </TableHead>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {markedTable.getRowModel().rows.map((row) => (
+                  <TableRow key={row.id} className={row.original.activeTrading ? 'marked-table-row' : 'inactive-strategy-row'}>
+                    {row.getAllCells().map((cell) => (
+                      <TableCell key={cell.id} className={`h-12 border-x border-amber-100 px-2 text-center tabular-nums ${cell.column.id === 'marked' ? 'mark-sticky-cell' : ''}`}>
+                        <markedTable.FlexRender cell={cell} />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
         </section>
       )}
@@ -1770,15 +1809,6 @@ function TableHorizontalControls({ targetId }: { targetId: string }) {
       <button type="button" onClick={() => move('left')} aria-label="حرکت جدول به چپ" title="حرکت به چپ">
         <ArrowLeft className="size-4" />
       </button>
-    </div>
-  );
-}
-
-function MarkedMetric({ label, value, tone = 'slate' }: { label: string; value: string; tone?: 'green' | 'slate' }) {
-  return (
-    <div>
-      <span>{label}</span>
-      <strong className={tone === 'green' ? 'text-emerald-700' : ''}>{value}</strong>
     </div>
   );
 }

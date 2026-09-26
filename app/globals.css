@@ -611,50 +611,10 @@ button, input, select { font-family: inherit; }
   padding: 0.75rem 0.9rem;
 }
 
-.marked-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
-  gap: 0.7rem;
-  padding: 0.8rem;
-}
-
-.marked-card {
-  border: 1px solid #f1f5f9;
-  border-radius: 0.85rem;
-  background: rgb(255 255 255 / 92%);
-  padding: 0.75rem;
-  box-shadow: 0 5px 18px rgb(15 23 42 / 4%);
-}
-
-.marked-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.35rem;
-  margin-top: 0.7rem;
-}
-
-.marked-metrics > div {
-  min-width: 0;
-  border-radius: 0.5rem;
-  background: #f8fafc;
-  padding: 0.4rem;
-  text-align: center;
-}
-
-.marked-metrics span { display: block; color: #94a3b8; font-size: 0.52rem; }
-.marked-metrics strong { display: block; margin-top: 0.2rem; font-size: 0.7rem; }
-
-.marked-status {
-  margin-top: 0.55rem;
-  border-radius: 0.45rem;
-  padding: 0.25rem 0.4rem;
-  text-align: center;
-  font-size: 0.58rem;
-  font-weight: 800;
-}
-
-.marked-status-active { background: #dcfce7; color: #166534; }
-.marked-status-inactive { background: #fee2e2; color: #991b1b; }
+.marked-table-head th { background: rgb(255 251 235 / 97%); }
+.marked-table-row td { background: rgb(255 253 245 / 72%); }
+.marked-table-row:hover td { background: #fffbeb; }
+.marked-table-row .mark-sticky-cell { background: #fffbeb; }
 
 .strategy-formula-note {
   display: flex;
