@@ -531,6 +531,27 @@ button, input, select { font-family: inherit; }
   font-weight: 700;
 }
 
+.historical-volatility-action {
+  display: grid;
+  min-width: 10.5rem;
+  gap: 0.3rem;
+}
+
+.historical-volatility-action button {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 0.65rem;
+  font-weight: 800;
+}
+
+.historical-volatility-action span {
+  min-height: 0.8rem;
+  padding: 0 0.2rem;
+  font-size: 0.56rem;
+  font-weight: 700;
+}
+
 .bs-status {
   display: inline-flex;
   min-height: 2.25rem;

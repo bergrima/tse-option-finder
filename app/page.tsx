@@ -1169,6 +1169,10 @@ function CoveredCallView({
             </div>
           </div>
           <BlackScholesInput label="نوسان سالانه" value={volatility} onChange={setVolatility} placeholder="مثلاً ۴۵" />
+          <HistoricalVolatilityButton
+            insCode={selectedRows[0]?.underlyingInsCode ?? ''}
+            onCalculated={setVolatility}
+          />
           <BlackScholesInput label="نرخ بدون ریسک" value={riskFreeRate} onChange={setRiskFreeRate} placeholder="مثلاً ۳۰" />
           <BlackScholesInput label="بازده نقدی" value={dividendYield} onChange={setDividendYield} placeholder="۰" />
           <div className={`bs-status ${hasBlackScholesInputs ? 'bs-status-ready' : ''}`}>
@@ -1523,6 +1527,10 @@ function BullCallSpreadView({
             </div>
           </div>
           <BlackScholesInput label="نوسان سالانه" value={volatility} onChange={setVolatility} placeholder="مثلاً ۴۵" />
+          <HistoricalVolatilityButton
+            insCode={selectedRows[0]?.underlyingInsCode ?? ''}
+            onCalculated={setVolatility}
+          />
           <BlackScholesInput label="نرخ بدون ریسک" value={riskFreeRate} onChange={setRiskFreeRate} placeholder="مثلاً ۳۰" />
           <BlackScholesInput label="بازده نقدی" value={dividendYield} onChange={setDividendYield} placeholder="۰" />
           <div className={`bs-status ${hasBlackScholesInputs ? 'bs-status-ready' : ''}`}>
@@ -1651,6 +1659,63 @@ function StrategyFilterInput({
         />
         <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">{suffix}</span>
       </div>
+    </div>
+  );
+}
+
+function HistoricalVolatilityButton({
+  insCode,
+  onCalculated,
+}: {
+  insCode: string;
+  onCalculated: (value: string) => void;
+}) {
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [failed, setFailed] = useState(false);
+
+  async function calculate() {
+    if (!insCode || loading) return;
+    setLoading(true);
+    setMessage('');
+    setFailed(false);
+    try {
+      const response = await fetch(`/api/historical-volatility?insCode=${insCode}`, {
+        cache: 'no-store',
+      });
+      const payload = (await response.json()) as {
+        volatilityPercent?: number;
+        observations?: number;
+        error?: string;
+      };
+      if (!response.ok || !Number.isFinite(payload.volatilityPercent)) {
+        throw new Error(payload.error || 'محاسبه نوسان تاریخی ناموفق بود.');
+      }
+      onCalculated((payload.volatilityPercent as number).toFixed(2));
+      setMessage(`${number.format(payload.observations ?? 0)} روز معاملاتی`);
+    } catch (reason) {
+      setFailed(true);
+      setMessage(reason instanceof Error ? reason.message : 'محاسبه ناموفق بود');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="historical-volatility-action">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => void calculate()}
+        disabled={!insCode || loading}
+      >
+        <Activity className={loading ? 'animate-pulse' : ''} />
+        {loading ? 'در حال محاسبه…' : 'محاسبه نوسان تاریخی'}
+      </Button>
+      <span className={failed ? 'text-rose-600' : 'text-emerald-700'}>
+        {message || 'بر مبنای ۶۰ روز معاملاتی'}
+      </span>
     </div>
   );
 }
