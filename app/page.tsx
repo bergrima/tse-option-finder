@@ -288,9 +288,17 @@ const bullCallColumns = bullCallColumn.columns([
     header: 'کال خریداری‌شده',
     cell: (context) => <strong className="text-blue-800">{normalizePersian(context.getValue())}</strong>,
   }),
+  bullCallColumn.accessor('longStrike', {
+    header: 'استرایک کال خرید',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
   bullCallColumn.accessor('shortTicker', {
     header: 'کال فروخته‌شده',
     cell: (context) => <strong className="text-amber-800">{normalizePersian(context.getValue())}</strong>,
+  }),
+  bullCallColumn.accessor('shortStrike', {
+    header: 'استرایک کال فروش',
+    cell: (context) => formatNumber(context.getValue()),
   }),
   bullCallColumn.accessor('ytmPercent', {
     header: 'YTM مؤثر سالانه',
@@ -308,17 +316,9 @@ const bullCallColumns = bullCallColumn.columns([
     header: 'فاصله تا حداکثر بازده',
     cell: (context) => <span className="target-chip">{formatPercent(context.getValue())}</span>,
   }),
-  bullCallColumn.accessor('maxReturnPercent', {
-    header: 'حداکثر بازده',
-    cell: (context) => <strong className={context.getValue() >= 0 ? 'text-emerald-700' : 'text-rose-700'}>{formatPercent(context.getValue())}</strong>,
-  }),
   bullCallColumn.accessor('maxLoss', {
     header: 'حداکثر ضرر',
     cell: (context) => <strong className="text-rose-700">{formatNumber(Math.round(context.getValue()))}</strong>,
-  }),
-  bullCallColumn.accessor('blackScholesPrice', {
-    header: 'ارزش بلک–شولز اسپرد',
-    cell: (context) => formatNumber(Math.round(context.getValue())),
   }),
   bullCallColumn.accessor('activeTrading', {
     header: 'وضعیت معامله',
@@ -326,9 +326,25 @@ const bullCallColumns = bullCallColumn.columns([
       ? <Badge className="market-active"><ShieldCheck /> هر دو پایه فعال</Badge>
       : <Badge className="market-inactive"><ShieldX /> خرید و فروش غیرفعال</Badge>,
   }),
+  bullCallColumn.accessor('blackScholesPrice', {
+    header: 'ارزش بلک–شولز اسپرد',
+    cell: (context) => formatNumber(Math.round(context.getValue())),
+  }),
+  bullCallColumn.accessor('longAsk', {
+    header: 'Ask کال خرید',
+    cell: (context) => <span className="quote-ask">{formatNumber(context.getValue())}</span>,
+  }),
+  bullCallColumn.accessor('shortBid', {
+    header: 'Bid کال فروش',
+    cell: (context) => <span className="quote-bid">{formatNumber(context.getValue())}</span>,
+  }),
   bullCallColumn.accessor('breakEven', {
     header: 'قیمت سر به سر',
     cell: (context) => formatNumber(Math.round(context.getValue())),
+  }),
+  bullCallColumn.accessor('maxReturnPercent', {
+    header: 'حداکثر بازده',
+    cell: (context) => <strong className={context.getValue() >= 0 ? 'text-emerald-700' : 'text-rose-700'}>{formatPercent(context.getValue())}</strong>,
   }),
   bullCallColumn.accessor('longLast', {
     header: 'آخرین کال خرید',
@@ -336,14 +352,6 @@ const bullCallColumns = bullCallColumn.columns([
   }),
   bullCallColumn.accessor('shortLast', {
     header: 'آخرین کال فروش',
-    cell: (context) => formatNumber(context.getValue()),
-  }),
-  bullCallColumn.accessor('longStrike', {
-    header: 'اعمال خرید',
-    cell: (context) => formatNumber(context.getValue()),
-  }),
-  bullCallColumn.accessor('shortStrike', {
-    header: 'اعمال فروش',
     cell: (context) => formatNumber(context.getValue()),
   }),
   bullCallColumn.accessor('longOpenInterest', {
@@ -354,17 +362,9 @@ const bullCallColumns = bullCallColumn.columns([
     header: 'موقعیت باز فروش',
     cell: (context) => formatNumber(context.getValue()),
   }),
-  bullCallColumn.accessor('longAsk', {
-    header: 'Ask کال خرید',
-    cell: (context) => <span className="quote-ask">{formatNumber(context.getValue())}</span>,
-  }),
   bullCallColumn.accessor('longAskVolume', {
     header: 'حجم Ask خرید',
     cell: (context) => formatNumber(context.getValue()),
-  }),
-  bullCallColumn.accessor('shortBid', {
-    header: 'Bid کال فروش',
-    cell: (context) => <span className="quote-bid">{formatNumber(context.getValue())}</span>,
   }),
   bullCallColumn.accessor('shortBidVolume', {
     header: 'حجم Bid فروش',
@@ -686,9 +686,9 @@ export default function Home() {
               <h3 className="font-bold">قراردادی برای این سررسید وجود ندارد</h3>
             </div>
           ) : (
-            <div className="max-h-[67vh] overflow-auto">
+            <div className="table-scroll max-h-[67vh]">
               <Table className="min-w-[1180px] text-xs" dir="ltr">
-                <TableHeader className="sticky top-0 z-20">
+                <TableHeader className="chain-table-head">
                   <TableRow className="chain-group-head hover:bg-transparent">
                     <TableHead colSpan={6} className="h-11 border-b border-amber-200 bg-amber-50/95 text-center text-amber-800">
                       اختیار فروش <span className="font-normal opacity-60">PUT</span>
@@ -1101,9 +1101,9 @@ function CoveredCallView({
 
       <div className="strategy-table-panel mt-4">
         {error ? <ErrorState message={error} onRetry={onRetry} /> : loading ? <LoadingChain /> : (
-          <div className="max-h-[66vh] overflow-auto">
+          <div className="table-scroll max-h-[66vh]">
             <Table className="min-w-[1750px] text-xs">
-              <TableHeader className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur">
+              <TableHeader className="strategy-table-head">
                 {table.getHeaderGroups().map((headerGroup) => (
                   <TableRow key={headerGroup.id} className="hover:bg-transparent">
                     {headerGroup.headers.map((header) => {
@@ -1411,9 +1411,9 @@ function BullCallSpreadView({
 
       <div className="strategy-table-panel mt-4">
         {error ? <ErrorState message={error} onRetry={onRetry} /> : loading ? <LoadingChain /> : (
-          <div className="max-h-[66vh] overflow-auto">
+          <div className="table-scroll max-h-[66vh]">
             <Table className="min-w-[2600px] text-xs">
-              <TableHeader className="sticky top-0 z-20 bg-slate-50/95 backdrop-blur">
+              <TableHeader className="strategy-table-head">
                 {table.getHeaderGroups().map((headerGroup) => (
                   <TableRow key={headerGroup.id} className="hover:bg-transparent">
                     {headerGroup.headers.map((header) => {

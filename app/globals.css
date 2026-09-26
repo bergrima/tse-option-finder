@@ -215,7 +215,50 @@ button, input, select { font-family: inherit; }
   backdrop-filter: blur(12px);
 }
 
-.chain-columns { position: sticky; top: 2.75rem; z-index: 20; }
+.table-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #94a3b8 #e2e8f0;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: auto;
+  touch-action: pan-x pan-y;
+}
+
+.table-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
+.table-scroll::-webkit-scrollbar-track { background: #e2e8f0; }
+.table-scroll::-webkit-scrollbar-thumb {
+  border: 3px solid #e2e8f0;
+  border-radius: 999px;
+  background: #64748b;
+}
+.table-scroll::-webkit-scrollbar-thumb:hover { background: #475569; }
+.table-scroll::-webkit-scrollbar-corner { background: #e2e8f0; }
+
+.chain-table-head .chain-group-head th {
+  position: sticky;
+  top: 0;
+  z-index: 26;
+  background-clip: padding-box;
+}
+
+.chain-table-head .chain-columns th {
+  position: sticky;
+  top: 2.75rem;
+  z-index: 25;
+  background-clip: padding-box;
+}
+
+.chain-table-head .chain-group-head .strike-head { z-index: 27; }
+
+.strategy-table-head th {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  background: rgb(248 250 252 / 96%);
+  background-clip: padding-box;
+  box-shadow: 0 1px 0 #cbd5e1;
+  backdrop-filter: blur(12px);
+}
 
 .strike-head {
   border-right: 1px solid #cbd5e1;
