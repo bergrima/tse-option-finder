@@ -15,6 +15,7 @@ import {
   RefreshCw,
   ShieldCheck,
   ShieldX,
+  Star,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -96,6 +97,8 @@ type CoveredCallItem = {
   hedgePercent: number;
   distanceToMaxProfitPercent: number;
   blackScholesPrice: number;
+  marked: boolean;
+  toggleMarked: () => void;
 };
 
 type BullCallSpreadItem = {
@@ -121,6 +124,8 @@ type BullCallSpreadItem = {
   distanceToMaxProfitPercent: number;
   riskReward: number;
   blackScholesPrice: number;
+  marked: boolean;
+  toggleMarked: () => void;
 };
 
 type UnderlyingOrderBook = {
@@ -220,6 +225,35 @@ function formatMarketTime(value: number | undefined) {
   return String(value).padStart(6, '0').replace(/^(\d{2})(\d{2})(\d{2})$/, '$1:$2:$3');
 }
 
+function usePersistedMarks(storageKey: string) {
+  const [markedIds, setMarkedIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(storageKey);
+      const values = saved ? JSON.parse(saved) as unknown : [];
+      if (Array.isArray(values) && values.every((value) => typeof value === 'string')) {
+        // oxlint-disable-next-line react/react-compiler
+        setMarkedIds(new Set(values));
+      }
+    } catch {
+      // Ignore malformed or unavailable browser storage and keep an empty selection.
+    }
+  }, [storageKey]);
+
+  const toggleMarked = useCallback((id: string) => {
+    setMarkedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      window.localStorage.setItem(storageKey, JSON.stringify([...next]));
+      return next;
+    });
+  }, [storageKey]);
+
+  return { markedIds, toggleMarked };
+}
+
 const coveredCallFeatures = tableFeatures({
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),
@@ -279,6 +313,20 @@ const coveredCallColumns = coveredCallColumn.columns([
   coveredCallColumn.accessor('breakEven', {
     header: 'قیمت سر به سر',
     cell: (context) => formatNumber(Math.round(context.getValue())),
+  }),
+  coveredCallColumn.accessor('marked', {
+    header: 'نشان',
+    cell: (context) => (
+      <button
+        type="button"
+        className={`mark-button ${context.getValue() ? 'mark-button-active' : ''}`}
+        onClick={context.row.original.toggleMarked}
+        aria-label={context.getValue() ? 'حذف از فرصت‌های منتخب' : 'افزودن به فرصت‌های منتخب'}
+        title={context.getValue() ? 'حذف نشان' : 'نشان‌کردن فرصت'}
+      >
+        <Star className="size-4" fill={context.getValue() ? 'currentColor' : 'none'} />
+      </button>
+    ),
   }),
 ]);
 
@@ -370,6 +418,20 @@ const bullCallColumns = bullCallColumn.columns([
     header: 'حجم Bid فروش',
     cell: (context) => formatNumber(context.getValue()),
   }),
+  bullCallColumn.accessor('marked', {
+    header: 'نشان',
+    cell: (context) => (
+      <button
+        type="button"
+        className={`mark-button ${context.getValue() ? 'mark-button-active' : ''}`}
+        onClick={context.row.original.toggleMarked}
+        aria-label={context.getValue() ? 'حذف از فرصت‌های منتخب' : 'افزودن به فرصت‌های منتخب'}
+        title={context.getValue() ? 'حذف نشان' : 'نشان‌کردن فرصت'}
+      >
+        <Star className="size-4" fill={context.getValue() ? 'currentColor' : 'none'} />
+      </button>
+    ),
+  }),
 ]);
 
 export default function Home() {
@@ -385,9 +447,9 @@ export default function Home() {
   const [underlyingBook, setUnderlyingBook] = useState<UnderlyingOrderBook | null>(null);
   const [bookError, setBookError] = useState('');
 
-  const loadData = useCallback(async (manual = false) => {
+  const loadData = useCallback(async (manual = false, background = false) => {
     if (manual) setRefreshing(true);
-    else setLoading(true);
+    else if (!background) setLoading(true);
     setError('');
     try {
       const response = await fetch('/api/options', { cache: 'no-store' });
@@ -412,14 +474,19 @@ export default function Home() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'ارتباط با منبع داده برقرار نشد');
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  // Synchronize once with the external market-data source when the app opens.
+  // Synchronize on open and keep option quotes fresh without replacing the table with a loader.
   // oxlint-disable-next-line react/react-compiler
-  useEffect(() => { void loadData(); }, [loadData]);
+  useEffect(() => {
+    // oxlint-disable-next-line react/react-compiler
+    void loadData();
+    const interval = window.setInterval(() => void loadData(false, true), 30_000);
+    return () => window.clearInterval(interval);
+  }, [loadData]);
 
   const underlyings = useMemo(() => {
     const aggregate = new Map<string, { market: string; openInterest: number }>();
@@ -891,6 +958,7 @@ function CoveredCallView({
   const [volatility, setVolatility] = useState('');
   const [riskFreeRate, setRiskFreeRate] = useState('');
   const [dividendYield, setDividendYield] = useState('0');
+  const { markedIds, toggleMarked } = usePersistedMarks('option-finder:covered-call-marks');
   const selectedRows = useMemo(
     () => rowsForUnderlying(rows, selectedUnderlying),
     [rows, selectedUnderlying],
@@ -969,6 +1037,8 @@ function CoveredCallView({
           hedgePercent,
           distanceToMaxProfitPercent,
           blackScholesPrice,
+          marked: markedIds.has(option.id),
+          toggleMarked: () => toggleMarked(option.id),
         };
       })
       .sort((a, b) => Number(b.activeTrading) - Number(a.activeTrading) || b.maxReturnPercent - a.maxReturnPercent);
@@ -976,16 +1046,23 @@ function CoveredCallView({
     activeBook,
     dividendYieldValue,
     hasBlackScholesInputs,
+    markedIds,
     purchaseAsk,
     riskFreeRateValue,
     selectedMaturity,
     selectedRows,
+    toggleMarked,
     volatilityValue,
   ]);
 
   const minimumYtmValue = Number.parseFloat(minimumYtm);
+  const markedStrategyData = useMemo(
+    () => strategyData.filter((item) => item.marked),
+    [strategyData],
+  );
   const filteredStrategyData = useMemo(
-    () => strategyData.filter((item) => !Number.isFinite(minimumYtmValue) || item.ytmPercent >= minimumYtmValue),
+    () => strategyData.filter((item) => !item.marked &&
+      (!Number.isFinite(minimumYtmValue) || item.ytmPercent >= minimumYtmValue)),
     [minimumYtmValue, strategyData],
   );
 
@@ -1075,6 +1152,7 @@ function CoveredCallView({
         </div>
         <div className="flex gap-2">
           <MiniStatCard label="کال‌های فعال" value={activeCount} tone="green" />
+          <MiniStatCard label="منتخب" value={markedStrategyData.length} tone="slate" />
           <MiniStatCard label="نتیجه فیلتر" value={filteredStrategyData.length} tone="slate" />
         </div>
       </div>
@@ -1098,6 +1176,37 @@ function CoveredCallView({
       )}
 
       {bookError && <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">{bookError} محاسبات بازده تا دریافت Ask معتبر انجام نمی‌شود.</div>}
+
+      {markedStrategyData.length > 0 && (
+        <section className="marked-opportunities mt-4" aria-label="فرصت‌های منتخب Covered Call">
+          <div className="marked-opportunities-head">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-black text-amber-800"><Star className="size-4" fill="currentColor" /> فرصت‌های منتخب</div>
+              <p className="mt-1 text-[10px] text-muted-foreground">این موارد از جدول اصلی جدا شده‌اند و قیمت و محاسباتشان خودکار به‌روزرسانی می‌شود.</p>
+            </div>
+            <Badge className="bg-amber-100 text-amber-900">{number.format(markedStrategyData.length)} مورد</Badge>
+          </div>
+          <div className="marked-grid">
+            {markedStrategyData.map((item) => (
+              <article key={item.id} className="marked-card">
+                <div className="flex items-start justify-between gap-3">
+                  <div><strong className="text-sm">{normalizePersian(item.ticker)}</strong><p className="mt-1 text-[10px] text-muted-foreground">اعمال {formatNumber(item.strikePrice)}</p></div>
+                  <button type="button" className="mark-button mark-button-active" onClick={item.toggleMarked} aria-label="حذف از فرصت‌های منتخب"><Star className="size-4" fill="currentColor" /></button>
+                </div>
+                <div className="marked-metrics">
+                  <MarkedMetric label="YTM" value={formatPercent(item.ytmPercent)} tone="green" />
+                  <MarkedMetric label="فاصله سربه‌سر" value={formatPercent(item.hedgePercent)} />
+                  <MarkedMetric label="Bid" value={formatNumber(item.bid)} />
+                  <MarkedMetric label="سربه‌سر" value={formatNumber(Math.round(item.breakEven))} />
+                </div>
+                <div className={`marked-status ${item.activeTrading ? 'marked-status-active' : 'marked-status-inactive'}`}>
+                  {item.activeTrading ? 'بازار فعال' : 'خرید و فروش غیرفعال'}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="strategy-table-panel mt-4">
         {error ? <ErrorState message={error} onRetry={onRetry} /> : loading ? <LoadingChain /> : (
@@ -1188,6 +1297,7 @@ function BullCallSpreadView({
   const [volatility, setVolatility] = useState('');
   const [riskFreeRate, setRiskFreeRate] = useState('');
   const [dividendYield, setDividendYield] = useState('0');
+  const { markedIds, toggleMarked } = usePersistedMarks('option-finder:bull-call-spread-marks');
   const selectedRows = useMemo(
     () => rowsForUnderlying(rows, selectedUnderlying),
     [rows, selectedUnderlying],
@@ -1268,9 +1378,10 @@ function BullCallSpreadView({
           longCall.bid > 0 && longCall.bidVolume > 0 &&
           shortCall.bid > 0 && shortCall.bidVolume > 0 &&
           shortCall.ask > 0 && shortCall.askVolume > 0;
+        const combinationId = `${longCall.id}-${shortCall.id}`;
 
         combinations.push({
-          id: `${longCall.id}-${shortCall.id}`,
+          id: combinationId,
           activeTrading,
           longTicker: longCall.ticker,
           shortTicker: shortCall.ticker,
@@ -1292,6 +1403,8 @@ function BullCallSpreadView({
           distanceToMaxProfitPercent,
           riskReward,
           blackScholesPrice,
+          marked: markedIds.has(combinationId),
+          toggleMarked: () => toggleMarked(combinationId),
         });
       }
     }
@@ -1302,15 +1415,22 @@ function BullCallSpreadView({
     activeBook,
     dividendYieldValue,
     hasBlackScholesInputs,
+    markedIds,
     riskFreeRateValue,
     selectedMaturity,
     selectedRows,
+    toggleMarked,
     volatilityValue,
   ]);
 
   const minimumYtmValue = Number.parseFloat(minimumYtm);
   const minimumRiskRewardValue = Number.parseFloat(minimumRiskReward);
+  const markedStrategyData = useMemo(
+    () => strategyData.filter((item) => item.marked),
+    [strategyData],
+  );
   const filteredStrategyData = useMemo(() => strategyData.filter((item) =>
+    !item.marked &&
     (!Number.isFinite(minimumYtmValue) || item.ytmPercent >= minimumYtmValue) &&
     (!Number.isFinite(minimumRiskRewardValue) || item.riskReward >= minimumRiskRewardValue),
   ), [minimumRiskRewardValue, minimumYtmValue, strategyData]);
@@ -1385,6 +1505,7 @@ function BullCallSpreadView({
         <StrategyFilterInput label="حداقل R/R" value={minimumRiskReward} onChange={setMinimumRiskReward} suffix="×" />
         <div className="flex gap-2">
           <MiniStatCard label="اسپرد فعال" value={activeCount} tone="green" />
+          <MiniStatCard label="منتخب" value={markedStrategyData.length} tone="slate" />
           <MiniStatCard label="نتیجه فیلتر" value={filteredStrategyData.length} tone="slate" />
         </div>
       </div>
@@ -1408,6 +1529,42 @@ function BullCallSpreadView({
       )}
 
       {bookError && <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">{bookError} محاسبات فاصله قیمتی تا دریافت قیمت معتبر انجام نمی‌شود.</div>}
+
+      {markedStrategyData.length > 0 && (
+        <section className="marked-opportunities mt-4" aria-label="فرصت‌های منتخب Bull Call Spread">
+          <div className="marked-opportunities-head">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-black text-amber-800"><Star className="size-4" fill="currentColor" /> فرصت‌های منتخب</div>
+              <p className="mt-1 text-[10px] text-muted-foreground">اسپردهای نشان‌شده جدا می‌مانند و با هر دریافت داده بازار دوباره محاسبه می‌شوند.</p>
+            </div>
+            <Badge className="bg-amber-100 text-amber-900">{number.format(markedStrategyData.length)} مورد</Badge>
+          </div>
+          <div className="marked-grid">
+            {markedStrategyData.map((item) => (
+              <article key={item.id} className="marked-card">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <strong className="text-sm text-blue-800">{normalizePersian(item.longTicker)}</strong>
+                    <span className="mx-1.5 text-slate-300">←</span>
+                    <strong className="text-sm text-amber-800">{normalizePersian(item.shortTicker)}</strong>
+                    <p className="mt-1 text-[10px] text-muted-foreground">اعمال {formatNumber(item.longStrike)} / {formatNumber(item.shortStrike)}</p>
+                  </div>
+                  <button type="button" className="mark-button mark-button-active" onClick={item.toggleMarked} aria-label="حذف از فرصت‌های منتخب"><Star className="size-4" fill="currentColor" /></button>
+                </div>
+                <div className="marked-metrics">
+                  <MarkedMetric label="YTM" value={formatPercent(item.ytmPercent)} tone="green" />
+                  <MarkedMetric label="R/R" value={Number.isFinite(item.riskReward) ? decimal.format(item.riskReward) : '—'} />
+                  <MarkedMetric label="Ask خرید" value={formatNumber(item.longAsk)} />
+                  <MarkedMetric label="Bid فروش" value={formatNumber(item.shortBid)} />
+                </div>
+                <div className={`marked-status ${item.activeTrading ? 'marked-status-active' : 'marked-status-inactive'}`}>
+                  {item.activeTrading ? 'هر دو پایه فعال' : 'خرید و فروش غیرفعال'}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="strategy-table-panel mt-4">
         {error ? <ErrorState message={error} onRetry={onRetry} /> : loading ? <LoadingChain /> : (
@@ -1523,6 +1680,15 @@ function BlackScholesInput({
         <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">٪</span>
       </div>
     </label>
+  );
+}
+
+function MarkedMetric({ label, value, tone = 'slate' }: { label: string; value: string; tone?: 'green' | 'slate' }) {
+  return (
+    <div>
+      <span>{label}</span>
+      <strong className={tone === 'green' ? 'text-emerald-700' : ''}>{value}</strong>
+    </div>
   );
 }
 
