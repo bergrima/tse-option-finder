@@ -768,10 +768,10 @@ export default function Home() {
                     </TableHead>
                   </TableRow>
                   <TableRow className="chain-columns hover:bg-transparent">
-                    <ChainHead>نماد</ChainHead><ChainHead>آخرین</ChainHead><ChainHead>تقاضا</ChainHead>
-                    <ChainHead>عرضه</ChainHead><ChainHead>حجم</ChainHead><ChainHead>موقعیت باز</ChainHead>
-                    <ChainHead>موقعیت باز</ChainHead><ChainHead>حجم</ChainHead><ChainHead>تقاضا</ChainHead>
-                    <ChainHead>عرضه</ChainHead><ChainHead>آخرین</ChainHead><ChainHead>نماد</ChainHead>
+                    <ChainHead>نماد</ChainHead><ChainHead>آخرین</ChainHead><ChainHead>قیمت تقاضا</ChainHead>
+                    <ChainHead>قیمت عرضه</ChainHead><ChainHead>حجم معاملات</ChainHead><ChainHead>موقعیت باز</ChainHead>
+                    <ChainHead>موقعیت باز</ChainHead><ChainHead>حجم معاملات</ChainHead><ChainHead>قیمت تقاضا</ChainHead>
+                    <ChainHead>قیمت عرضه</ChainHead><ChainHead>آخرین</ChainHead><ChainHead>نماد</ChainHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -815,6 +815,7 @@ export default function Home() {
                 <span className="flex items-center gap-1"><Clock3 className="size-3.5" /> {number.format(activeMaturity?.days ?? 0)} روز تا سررسید</span>
               </div>
               <div className="flex items-center gap-4">
+                <span className="font-bold text-slate-600">عدد زیر قیمت عرضه/تقاضا = حجم سفارش در سرخط</span>
                 <span className="legend-item"><i className="bg-blue-50" /> خرید ITM</span>
                 <span className="legend-item"><i className="bg-amber-50" /> فروش ITM</span>
               </div>
@@ -1829,7 +1830,9 @@ function QuoteCell({
   return (
     <TableCell className={`h-11 border-x border-slate-100 px-2 text-center tabular-nums ${className}`}>
       <span className={tone === 'bid' ? 'quote-bid' : 'quote-ask'}>{formatNumber(value)}</span>
-      {volume !== undefined && <span className="mt-0.5 block text-[9px] text-slate-400">{formatNumber(volume)}</span>}
+      {volume !== undefined && (
+        <span className="quote-depth-volume">حجم سرخط: {formatNumber(volume)}</span>
+      )}
     </TableCell>
   );
 }

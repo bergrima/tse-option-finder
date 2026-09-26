@@ -327,6 +327,14 @@ button, input, select { font-family: inherit; }
 .put-itm { background: #fffbeb; }
 .quote-bid { color: #047857; font-weight: 800; }
 .quote-ask { color: #be123c; font-weight: 800; }
+.quote-depth-volume {
+  display: block;
+  margin-top: 0.15rem;
+  color: #64748b;
+  font-size: 0.58rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
 
 .strike-cell {
   position: relative;
