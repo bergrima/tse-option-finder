@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  ArrowRight,
   ArrowUpDown,
   Calculator,
   CalendarDays,
@@ -260,6 +261,20 @@ const coveredCallFeatures = tableFeatures({
 });
 const coveredCallColumn = createColumnHelper<typeof coveredCallFeatures, CoveredCallItem>();
 const coveredCallColumns = coveredCallColumn.columns([
+  coveredCallColumn.accessor('marked', {
+    header: 'نشان',
+    cell: (context) => (
+      <button
+        type="button"
+        className={`mark-button ${context.getValue() ? 'mark-button-active' : ''}`}
+        onClick={context.row.original.toggleMarked}
+        aria-label={context.getValue() ? 'حذف از فرصت‌های منتخب' : 'افزودن به فرصت‌های منتخب'}
+        title={context.getValue() ? 'حذف نشان' : 'نشان‌کردن فرصت'}
+      >
+        <Star className="size-4" fill={context.getValue() ? 'currentColor' : 'none'} />
+      </button>
+    ),
+  }),
   coveredCallColumn.accessor('ticker', {
     header: 'نام کال',
     cell: (context) => <strong>{normalizePersian(context.getValue())}</strong>,
@@ -314,7 +329,11 @@ const coveredCallColumns = coveredCallColumn.columns([
     header: 'قیمت سر به سر',
     cell: (context) => formatNumber(Math.round(context.getValue())),
   }),
-  coveredCallColumn.accessor('marked', {
+]);
+
+const bullCallColumn = createColumnHelper<typeof coveredCallFeatures, BullCallSpreadItem>();
+const bullCallColumns = bullCallColumn.columns([
+  bullCallColumn.accessor('marked', {
     header: 'نشان',
     cell: (context) => (
       <button
@@ -328,10 +347,6 @@ const coveredCallColumns = coveredCallColumn.columns([
       </button>
     ),
   }),
-]);
-
-const bullCallColumn = createColumnHelper<typeof coveredCallFeatures, BullCallSpreadItem>();
-const bullCallColumns = bullCallColumn.columns([
   bullCallColumn.accessor('longTicker', {
     header: 'کال خریداری‌شده',
     cell: (context) => <strong className="text-blue-800">{normalizePersian(context.getValue())}</strong>,
@@ -417,20 +432,6 @@ const bullCallColumns = bullCallColumn.columns([
   bullCallColumn.accessor('shortBidVolume', {
     header: 'حجم Bid فروش',
     cell: (context) => formatNumber(context.getValue()),
-  }),
-  bullCallColumn.accessor('marked', {
-    header: 'نشان',
-    cell: (context) => (
-      <button
-        type="button"
-        className={`mark-button ${context.getValue() ? 'mark-button-active' : ''}`}
-        onClick={context.row.original.toggleMarked}
-        aria-label={context.getValue() ? 'حذف از فرصت‌های منتخب' : 'افزودن به فرصت‌های منتخب'}
-        title={context.getValue() ? 'حذف نشان' : 'نشان‌کردن فرصت'}
-      >
-        <Star className="size-4" fill={context.getValue() ? 'currentColor' : 'none'} />
-      </button>
-    ),
   }),
 ]);
 
@@ -743,6 +744,7 @@ export default function Home() {
         </div>
 
         <div className="chain-panel">
+          <TableHorizontalControls targetId="chain-table-scroll" />
           {error ? (
             <ErrorState message={error} onRetry={() => void loadData(true)} />
           ) : loading ? (
@@ -753,7 +755,7 @@ export default function Home() {
               <h3 className="font-bold">قراردادی برای این سررسید وجود ندارد</h3>
             </div>
           ) : (
-            <div className="table-scroll max-h-[67vh]">
+            <div id="chain-table-scroll" className="table-scroll max-h-[67vh]">
               <Table className="min-w-[1180px] text-xs" dir="ltr">
                 <TableHeader className="chain-table-head">
                   <TableRow className="chain-group-head hover:bg-transparent">
@@ -1209,8 +1211,9 @@ function CoveredCallView({
       )}
 
       <div className="strategy-table-panel mt-4">
+        <TableHorizontalControls targetId="covered-call-table-scroll" />
         {error ? <ErrorState message={error} onRetry={onRetry} /> : loading ? <LoadingChain /> : (
-          <div className="table-scroll max-h-[66vh]">
+          <div id="covered-call-table-scroll" className="table-scroll max-h-[66vh]">
             <Table className="min-w-[1750px] text-xs">
               <TableHeader className="strategy-table-head">
                 {table.getHeaderGroups().map((headerGroup) => (
@@ -1218,7 +1221,7 @@ function CoveredCallView({
                     {headerGroup.headers.map((header) => {
                       const sorted = header.column.getIsSorted();
                       return (
-                        <TableHead key={header.id} className="h-11 px-2 text-center">
+                        <TableHead key={header.id} className={`h-11 px-2 text-center ${header.column.id === 'marked' ? 'mark-sticky-head' : ''}`}>
                           {header.isPlaceholder ? null : (
                             <button
                               type="button"
@@ -1240,7 +1243,7 @@ function CoveredCallView({
                 {table.getRowModel().rows.map((row) => (
                   <TableRow key={row.id} className={row.original.activeTrading ? '' : 'inactive-strategy-row'}>
                     {row.getAllCells().map((cell) => (
-                      <TableCell key={cell.id} className="h-12 border-x border-slate-100 px-2 text-center tabular-nums">
+                      <TableCell key={cell.id} className={`h-12 border-x border-slate-100 px-2 text-center tabular-nums ${cell.column.id === 'marked' ? 'mark-sticky-cell' : ''}`}>
                         <table.FlexRender cell={cell} />
                       </TableCell>
                     ))}
@@ -1567,8 +1570,9 @@ function BullCallSpreadView({
       )}
 
       <div className="strategy-table-panel mt-4">
+        <TableHorizontalControls targetId="bull-call-table-scroll" />
         {error ? <ErrorState message={error} onRetry={onRetry} /> : loading ? <LoadingChain /> : (
-          <div className="table-scroll max-h-[66vh]">
+          <div id="bull-call-table-scroll" className="table-scroll max-h-[66vh]">
             <Table className="min-w-[2600px] text-xs">
               <TableHeader className="strategy-table-head">
                 {table.getHeaderGroups().map((headerGroup) => (
@@ -1576,7 +1580,7 @@ function BullCallSpreadView({
                     {headerGroup.headers.map((header) => {
                       const sorted = header.column.getIsSorted();
                       return (
-                        <TableHead key={header.id} className="h-11 px-2 text-center">
+                        <TableHead key={header.id} className={`h-11 px-2 text-center ${header.column.id === 'marked' ? 'mark-sticky-head' : ''}`}>
                           {header.isPlaceholder ? null : (
                             <button
                               type="button"
@@ -1598,7 +1602,7 @@ function BullCallSpreadView({
                 {table.getRowModel().rows.map((row) => (
                   <TableRow key={row.id} className={row.original.activeTrading ? '' : 'inactive-strategy-row'}>
                     {row.getAllCells().map((cell) => (
-                      <TableCell key={cell.id} className="h-12 border-x border-slate-100 px-2 text-center tabular-nums">
+                      <TableCell key={cell.id} className={`h-12 border-x border-slate-100 px-2 text-center tabular-nums ${cell.column.id === 'marked' ? 'mark-sticky-cell' : ''}`}>
                         <table.FlexRender cell={cell} />
                       </TableCell>
                     ))}
@@ -1680,6 +1684,27 @@ function BlackScholesInput({
         <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">٪</span>
       </div>
     </label>
+  );
+}
+
+function TableHorizontalControls({ targetId }: { targetId: string }) {
+  function move(direction: 'left' | 'right') {
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    const amount = Math.max(360, target.clientWidth * 0.72);
+    target.scrollBy({ left: direction === 'left' ? -amount : amount, behavior: 'smooth' });
+  }
+
+  return (
+    <div className="table-pan-controls" aria-label="حرکت افقی جدول">
+      <span>حرکت جدول</span>
+      <button type="button" onClick={() => move('right')} aria-label="حرکت جدول به راست" title="حرکت به راست">
+        <ArrowRight className="size-4" />
+      </button>
+      <button type="button" onClick={() => move('left')} aria-label="حرکت جدول به چپ" title="حرکت به چپ">
+        <ArrowLeft className="size-4" />
+      </button>
+    </div>
   );
 }
 

@@ -260,6 +260,58 @@ button, input, select { font-family: inherit; }
   backdrop-filter: blur(12px);
 }
 
+.table-pan-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  padding: 0.45rem 0.65rem;
+  color: #64748b;
+  font-size: 0.62rem;
+  font-weight: 700;
+}
+
+.table-pan-controls button {
+  display: grid;
+  height: 2rem;
+  width: 2rem;
+  place-items: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  background: white;
+  color: #334155;
+  transition: 150ms ease;
+}
+
+.table-pan-controls button:hover {
+  border-color: #10b981;
+  color: #047857;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 8%);
+}
+
+.mark-sticky-head {
+  right: 0;
+  z-index: 36 !important;
+  width: 3.5rem;
+  min-width: 3.5rem;
+  background: #fff7ed !important;
+  box-shadow: -5px 0 12px rgb(15 23 42 / 8%);
+}
+
+.mark-sticky-cell {
+  position: sticky;
+  right: 0;
+  z-index: 12;
+  width: 3.5rem;
+  min-width: 3.5rem;
+  background: white;
+  box-shadow: -5px 0 12px rgb(15 23 42 / 7%);
+}
+
+.inactive-strategy-row .mark-sticky-cell { background: #f8fafc; }
+
 .strike-head {
   border-right: 1px solid #cbd5e1;
   border-left: 1px solid #cbd5e1;
