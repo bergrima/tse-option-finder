@@ -1,8 +1,40 @@
 const TSETMC = 'https://cdn.tsetmc.com/api';
+const ASSET_TYPE_TTL_MS = 24 * 60 * 60 * 1000;
+const assetTypeCache = new Map<string, { isEtf: boolean; assetType: string; expiresAt: number }>();
 
 function numeric(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+async function getAssetType(insCode: string, headers: Record<string, string>, signal: AbortSignal) {
+  const cached = assetTypeCache.get(insCode);
+  if (cached && cached.expiresAt > Date.now()) return cached;
+
+  const response = await fetch(`${TSETMC}/Instrument/GetInstrumentInfo/${insCode}`, {
+    headers,
+    signal,
+    cache: 'no-store',
+  });
+  if (!response.ok) return { isEtf: false, assetType: 'سهام', expiresAt: 0 };
+
+  const payload = (await response.json()) as {
+    instrumentInfo?: {
+      cgrValCotTitle?: string;
+      sector?: { lSecVal?: string };
+      etfIssuedUnit?: number;
+    };
+  };
+  const info = payload.instrumentInfo;
+  const description = `${info?.cgrValCotTitle ?? ''} ${info?.sector?.lSecVal ?? ''}`;
+  const isEtf = numeric(info?.etfIssuedUnit) > 0 || description.includes('صندوق');
+  const result = {
+    isEtf,
+    assetType: isEtf ? 'صندوق قابل معامله' : 'سهام',
+    expiresAt: Date.now() + ASSET_TYPE_TTL_MS,
+  };
+  assetTypeCache.set(insCode, result);
+  return result;
 }
 
 export async function GET(request: Request) {
@@ -19,7 +51,7 @@ export async function GET(request: Request) {
     'User-Agent': 'Mozilla/5.0 OptionFinder/1.0',
   };
   try {
-    const [limitsResponse, closingResponse, instrumentResponse] = await Promise.all([
+    const [limitsResponse, closingResponse, assetType] = await Promise.all([
       fetch(`${TSETMC}/BestLimits/${insCode}`, {
         headers,
         signal: controller.signal,
@@ -30,11 +62,7 @@ export async function GET(request: Request) {
         signal: controller.signal,
         cache: 'no-store',
       }),
-      fetch(`${TSETMC}/Instrument/GetInstrumentInfo/${insCode}`, {
-        headers,
-        signal: controller.signal,
-        cache: 'no-store',
-      }),
+      getAssetType(insCode, headers, controller.signal),
     ]);
     if (!limitsResponse.ok) throw new Error(`دفتر سفارش: ${limitsResponse.status}`);
     if (!closingResponse.ok) throw new Error(`قیمت پایانی: ${closingResponse.status}`);
@@ -51,34 +79,14 @@ export async function GET(request: Request) {
       throw new Error('آخرین قیمت دارایی پایه در دسترس نیست.');
     }
 
-    let isEtf = false;
-    let assetType = 'سهام';
-    if (instrumentResponse.ok) {
-      const instrumentPayload = (await instrumentResponse.json()) as {
-        instrumentInfo?: {
-          cgrValCotTitle?: string;
-          sector?: { lSecVal?: string };
-          etfIssuedUnit?: number;
-        };
-      };
-      const info = instrumentPayload.instrumentInfo;
-      const description = `${info?.cgrValCotTitle ?? ''} ${info?.sector?.lSecVal ?? ''}`;
-      isEtf = numeric(info?.etfIssuedUnit) > 0 || description.includes('صندوق');
-      assetType = isEtf ? 'صندوق قابل معامله' : 'سهام';
-    }
-
     return Response.json({
-      bid: numeric(first.pMeDem),
-      bidVolume: numeric(first.qTitMeDem),
       ask: numeric(first.pMeOf),
       askVolume: numeric(first.qTitMeOf),
       last: numeric(closing.pDrCotVal),
-      closing: numeric(closing.pClosing),
       yesterday: numeric(closing.priceYesterday),
-      marketDate: numeric(closing.dEven),
       marketTime: numeric(closing.hEven ?? closing.lastHEven),
-      isEtf,
-      assetType,
+      isEtf: assetType.isEtf,
+      assetType: assetType.assetType,
       fetchedAt: new Date().toISOString(),
     }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
   } catch (reason) {

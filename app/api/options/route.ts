@@ -36,7 +36,6 @@ function makeOption(row: RawOption, market: Market, kind: 'C' | 'P') {
   const ticker = text(row[`lVal18AFC_${kind}`] ?? row[`symbol_${kind}`]);
   const description = text(row[`lVal30_${kind}`] ?? row[`description_${kind}`]);
   const lastPrice = numeric(row[`pDrCotVal_${kind}`] ?? row[`last_${kind}`]);
-  const yesterday = numeric(row[`priceYesterday_${kind}`] ?? row[`yesterday_${kind}`]);
   return {
     id: `${market.code}-${kind}-${ticker}`,
     ticker,
@@ -45,9 +44,6 @@ function makeOption(row: RawOption, market: Market, kind: 'C' | 'P') {
     underlyingInsCode: text(row.uaInsCode),
     market: market.name,
     lastPrice,
-    finalPrice: numeric(row[`pClosing_${kind}`] ?? row[`final_${kind}`]),
-    yesterday,
-    changePercent: yesterday > 0 ? ((lastPrice - yesterday) / yesterday) * 100 : null,
     bid: numeric(row[`pMeDem_${kind}`] ?? row[`bidP_${kind}`]),
     bidVolume: numeric(row[`qTitMeDem_${kind}`] ?? row[`bidV_${kind}`]),
     ask: numeric(row[`pMeOf_${kind}`] ?? row[`askP_${kind}`]),
@@ -56,15 +52,10 @@ function makeOption(row: RawOption, market: Market, kind: 'C' | 'P') {
     daysToMaturity: numeric(row.remainedDay),
     maturity: date(row.endDate),
     maturityJalali: jalaliMaturity(description),
-    contractSize: numeric(row.contractSize),
     openInterest: numeric(row[`oP_${kind}`] ?? row[`oi_${kind}`]),
     volume: numeric(row[`qTotTran5J_${kind}`] ?? row[`volume_${kind}`]),
-    value: numeric(row[`qTotCap_${kind}`] ?? row[`value_${kind}`]),
-    trades: numeric(row[`zTotTran_${kind}`] ?? row[`numTrans_${kind}`]),
     underlyingLast: numeric(row.pDrCotVal_UA ?? row.pClosing_UA ?? row.close_UA),
-    underlyingFinal: numeric(row.pClosing_UA ?? row.close_UA),
     underlyingYesterday: numeric(row.priceYesterday_UA ?? row.yesterday_UA),
-    description,
   };
 }
 
@@ -109,8 +100,6 @@ export async function GET() {
     data,
     meta: {
       fetchedAt: new Date().toISOString(),
-      count: data.length,
-      sources: MARKETS.filter((_, index) => results[index].status === 'fulfilled').map((item) => item.name),
       warnings,
     },
   }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });

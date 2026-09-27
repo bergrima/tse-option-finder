@@ -9,16 +9,19 @@ import {
   Calculator,
   CalendarDays,
   CircleDollarSign,
+  ClipboardList,
   Clock3,
   Download,
   Layers3,
   Puzzle,
+  Printer,
   RefreshCw,
   ShieldCheck,
   ShieldX,
   Star,
   TrendingDown,
   TrendingUp,
+  Trash2,
 } from 'lucide-react';
 import {
   createColumnHelper,
@@ -48,9 +51,6 @@ type OptionRow = {
   underlyingInsCode: string;
   market: 'بورس' | 'فرابورس';
   lastPrice: number;
-  finalPrice: number;
-  yesterday: number;
-  changePercent: number | null;
   bid: number;
   bidVolume: number;
   ask: number;
@@ -59,20 +59,15 @@ type OptionRow = {
   daysToMaturity: number;
   maturity: string;
   maturityJalali: string;
-  contractSize: number;
   openInterest: number;
   volume: number;
-  value: number;
-  trades: number;
   underlyingLast: number;
-  underlyingFinal: number;
   underlyingYesterday: number;
-  description: string;
 };
 
 type ApiResponse = {
   data: OptionRow[];
-  meta: { fetchedAt: string; count: number; sources: string[]; warnings?: string[] };
+  meta: { fetchedAt: string; warnings?: string[] };
 };
 
 type OptionPair = {
@@ -81,8 +76,30 @@ type OptionPair = {
   put?: OptionRow;
 };
 
-type View = 'chain' | 'strategies' | 'covered-call' | 'bull-call-spread';
+type View = 'chain' | 'strategies' | 'covered-call' | 'bull-call-spread' | 'marked';
 type Moneyness = 'ITM' | 'ATM' | 'OTM';
+
+type MarkedOpportunity = {
+  id: string;
+  strategy: 'covered-call' | 'bull-call-spread';
+  strategyLabel: string;
+  underlying: string;
+  maturity: string;
+  maturityGregorian: string;
+  daysToMaturity: number;
+  primaryTicker: string;
+  secondaryTicker?: string;
+  primaryStrike: number;
+  secondaryStrike?: number;
+  activeTrading: boolean;
+  breakEven: number;
+  maxReturnPercent: number;
+  ytmPercent: number;
+  hedgePercent: number;
+  maxLoss?: number;
+  riskReward?: number;
+  capturedAt: string;
+};
 
 type CoveredCallItem = {
   id: string;
@@ -135,14 +152,10 @@ type BullCallSpreadItem = {
 
 type UnderlyingOrderBook = {
   insCode: string;
-  bid: number;
-  bidVolume: number;
   ask: number;
   askVolume: number;
   last: number;
-  closing: number;
   yesterday: number;
-  marketDate: number;
   marketTime: number;
   fetchedAt: string;
   isEtf: boolean;
@@ -161,6 +174,10 @@ const OPTION_BUY_FEE = 0.00103;
 const OPTION_SELL_FEE = 0.00103;
 const OPTION_EXERCISE_FEE = 0.0005;
 const STOCK_SETTLEMENT_TAX = 0.005;
+const MARKED_OPPORTUNITIES_KEY = 'option-finder:marked-opportunities';
+const COVERED_CALL_MARKS_KEY = 'option-finder:covered-call-marks';
+const BULL_CALL_MARKS_KEY = 'option-finder:bull-call-spread-marks';
+const MARKS_CHANGED_EVENT = 'option-finder:marks-changed';
 
 function formatNumber(value: number | undefined) {
   return value !== undefined && Number.isFinite(value) ? number.format(value) : '—';
@@ -240,6 +257,42 @@ function formatMarketTime(value: number | undefined) {
   return String(value).padStart(6, '0').replace(/^(\d{2})(\d{2})(\d{2})$/, '$1:$2:$3');
 }
 
+function readMarkedOpportunities() {
+  try {
+    const saved = window.localStorage.getItem(MARKED_OPPORTUNITIES_KEY);
+    const values = saved ? JSON.parse(saved) as unknown : [];
+    return Array.isArray(values) ? values as MarkedOpportunity[] : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMarkedOpportunities(values: MarkedOpportunity[]) {
+  window.localStorage.setItem(MARKED_OPPORTUNITIES_KEY, JSON.stringify(values));
+  window.dispatchEvent(new Event(MARKS_CHANGED_EVENT));
+}
+
+function removePersistedMark(opportunity: MarkedOpportunity) {
+  const storageKey = opportunity.strategy === 'covered-call'
+    ? COVERED_CALL_MARKS_KEY
+    : BULL_CALL_MARKS_KEY;
+  try {
+    const saved = window.localStorage.getItem(storageKey);
+    const values = saved ? JSON.parse(saved) as unknown : [];
+    const nextIds = Array.isArray(values)
+      ? values.filter((value) => value !== opportunity.id)
+      : [];
+    window.localStorage.setItem(storageKey, JSON.stringify(nextIds));
+    writeMarkedOpportunities(
+      readMarkedOpportunities().filter(
+        (item) => !(item.id === opportunity.id && item.strategy === opportunity.strategy),
+      ),
+    );
+  } catch {
+    // Ignore unavailable browser storage.
+  }
+}
+
 function usePersistedMarks(storageKey: string) {
   const [markedIds, setMarkedIds] = useState<Set<string>>(() => new Set());
 
@@ -256,12 +309,18 @@ function usePersistedMarks(storageKey: string) {
     }
   }, [storageKey]);
 
-  const toggleMarked = useCallback((id: string) => {
+  const toggleMarked = useCallback((id: string, opportunity: MarkedOpportunity) => {
     setMarkedIds((current) => {
       const next = new Set(current);
-      if (next.has(id)) next.delete(id);
+      const wasMarked = next.has(id);
+      if (wasMarked) next.delete(id);
       else next.add(id);
       window.localStorage.setItem(storageKey, JSON.stringify([...next]));
+      const savedOpportunities = readMarkedOpportunities();
+      const withoutCurrent = savedOpportunities.filter(
+        (item) => !(item.id === id && item.strategy === opportunity.strategy),
+      );
+      writeMarkedOpportunities(wasMarked ? withoutCurrent : [...withoutCurrent, opportunity]);
       return next;
     });
   }, [storageKey]);
@@ -463,6 +522,7 @@ const bullCallColumns = bullCallColumn.columns([
 
 export default function Home() {
   const [view, setView] = useState<View>('chain');
+  const [markedCount, setMarkedCount] = useState(0);
   const [rows, setRows] = useState<OptionRow[]>([]);
   const [selectedUnderlying, setSelectedUnderlying] = useState('');
   const [selectedMaturity, setSelectedMaturity] = useState('');
@@ -473,6 +533,18 @@ export default function Home() {
   const [warnings, setWarnings] = useState<string[]>([]);
   const [underlyingBook, setUnderlyingBook] = useState<UnderlyingOrderBook | null>(null);
   const [bookError, setBookError] = useState('');
+
+  useEffect(() => {
+    const refreshMarkedCount = () => {
+      const keys = new Set(readMarkedOpportunities().map((item) => `${item.strategy}:${item.id}`));
+      for (const id of readStringArray(COVERED_CALL_MARKS_KEY)) keys.add(`covered-call:${id}`);
+      for (const id of readStringArray(BULL_CALL_MARKS_KEY)) keys.add(`bull-call-spread:${id}`);
+      setMarkedCount(keys.size);
+    };
+    refreshMarkedCount();
+    window.addEventListener(MARKS_CHANGED_EVENT, refreshMarkedCount);
+    return () => window.removeEventListener(MARKS_CHANGED_EVENT, refreshMarkedCount);
+  }, []);
 
   const loadData = useCallback(async (manual = false, background = false) => {
     if (manual) setRefreshing(true);
@@ -511,7 +583,9 @@ export default function Home() {
   useEffect(() => {
     // oxlint-disable-next-line react/react-compiler
     void loadData();
-    const interval = window.setInterval(() => void loadData(false, true), 30_000);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadData(false, true);
+    }, 30_000);
     return () => window.clearInterval(interval);
   }, [loadData]);
 
@@ -553,12 +627,14 @@ export default function Home() {
   // Keep the underlying's trade price and order book fresh independently from the option list.
   // oxlint-disable-next-line react/react-compiler
   useEffect(() => {
-    if (!underlyingInsCode) return;
+    if (!underlyingInsCode || view === 'strategies' || view === 'marked') return;
     // oxlint-disable-next-line react/react-compiler
     void loadUnderlyingQuote();
-    const interval = window.setInterval(() => void loadUnderlyingQuote(), 15_000);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadUnderlyingQuote();
+    }, 15_000);
     return () => window.clearInterval(interval);
-  }, [loadUnderlyingQuote, underlyingInsCode]);
+  }, [loadUnderlyingQuote, underlyingInsCode, view]);
 
   const maturities = useMemo(() => {
     const unique = new Map<string, { key: string; gregorian: string; jalali: string; days: number }>();
@@ -657,10 +733,18 @@ export default function Home() {
             </button>
             <button
               type="button"
-              className={`nav-item ${view !== 'chain' ? 'nav-item-active' : 'text-muted-foreground'}`}
+              className={`nav-item ${['strategies', 'covered-call', 'bull-call-spread'].includes(view) ? 'nav-item-active' : 'text-muted-foreground'}`}
               onClick={() => setView('strategies')}
             >
               <Puzzle className="size-4" /> استراتژی
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${view === 'marked' ? 'nav-item-active' : 'text-muted-foreground'}`}
+              onClick={() => setView('marked')}
+            >
+              <Star className="size-4" fill={view === 'marked' ? 'currentColor' : 'none'} /> نشان‌شده‌ها
+              {markedCount > 0 && <span className="nav-count">{number.format(markedCount)}</span>}
             </button>
           </nav>
 
@@ -674,7 +758,10 @@ export default function Home() {
             <Button
               variant="outline"
               size="lg"
-              onClick={() => { void loadData(true); void loadUnderlyingQuote(); }}
+              onClick={() => {
+                void loadData(true);
+                if (view !== 'strategies' && view !== 'marked') void loadUnderlyingQuote();
+              }}
               disabled={refreshing}
             >
               <RefreshCw className={refreshing ? 'animate-spin' : ''} />
@@ -873,7 +960,7 @@ export default function Home() {
           activeBook={activeBook}
           bookError={bookError}
         />
-      ) : (
+      ) : view === 'bull-call-spread' ? (
         <BullCallSpreadView
           rows={rows}
           selectedUnderlying={selectedUnderlying}
@@ -888,8 +975,235 @@ export default function Home() {
           activeBook={activeBook}
           bookError={bookError}
         />
+      ) : (
+        <AllMarkedOpportunitiesView rows={rows} loading={loading} />
       )}
     </main>
+  );
+}
+
+function readStringArray(storageKey: string): string[] {
+  try {
+    const saved = window.localStorage.getItem(storageKey);
+    const values = saved ? JSON.parse(saved) as unknown : [];
+    return Array.isArray(values) && values.every((value) => typeof value === 'string')
+      ? values as string[]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function recoverLegacyMarkedOpportunities(
+  rows: OptionRow[],
+  persisted: MarkedOpportunity[],
+) {
+  const recovered: MarkedOpportunity[] = [];
+  const known = new Set(persisted.map((item) => `${item.strategy}:${item.id}`));
+  const rowsById = new Map(rows.map((row) => [row.id, row]));
+
+  for (const id of readStringArray(COVERED_CALL_MARKS_KEY)) {
+    if (known.has(`covered-call:${id}`)) continue;
+    const option = rowsById.get(id);
+    if (!option) continue;
+    recovered.push({
+      id,
+      strategy: 'covered-call',
+      strategyLabel: 'Covered Call',
+      underlying: option.underlying,
+      maturity: option.maturityJalali || option.maturity,
+      maturityGregorian: option.maturity,
+      daysToMaturity: option.daysToMaturity,
+      primaryTicker: option.ticker,
+      primaryStrike: option.strikePrice,
+      activeTrading: option.bid > 0 && option.bidVolume > 0 && option.ask > 0 && option.askVolume > 0,
+      breakEven: Number.NaN,
+      maxReturnPercent: Number.NaN,
+      ytmPercent: Number.NaN,
+      hedgePercent: Number.NaN,
+      capturedAt: '',
+    });
+  }
+
+  const calls = rows.filter((row) => row.type === 'call');
+  for (const id of readStringArray(BULL_CALL_MARKS_KEY)) {
+    if (known.has(`bull-call-spread:${id}`)) continue;
+    let longCall: OptionRow | undefined;
+    let shortCall: OptionRow | undefined;
+    for (const candidate of calls) {
+      if (!id.startsWith(`${candidate.id}-`)) continue;
+      const possibleShort = rowsById.get(id.slice(candidate.id.length + 1));
+      if (possibleShort?.type === 'call' &&
+        possibleShort.underlying === candidate.underlying &&
+        getMaturityKey(possibleShort) === getMaturityKey(candidate)) {
+        longCall = candidate;
+        shortCall = possibleShort;
+        break;
+      }
+    }
+    if (!longCall || !shortCall) continue;
+    recovered.push({
+      id,
+      strategy: 'bull-call-spread',
+      strategyLabel: 'Bull Call Spread',
+      underlying: longCall.underlying,
+      maturity: longCall.maturityJalali || longCall.maturity,
+      maturityGregorian: longCall.maturity,
+      daysToMaturity: longCall.daysToMaturity,
+      primaryTicker: longCall.ticker,
+      secondaryTicker: shortCall.ticker,
+      primaryStrike: longCall.strikePrice,
+      secondaryStrike: shortCall.strikePrice,
+      activeTrading: longCall.ask > 0 && longCall.askVolume > 0 &&
+        shortCall.bid > 0 && shortCall.bidVolume > 0,
+      breakEven: Number.NaN,
+      maxReturnPercent: Number.NaN,
+      ytmPercent: Number.NaN,
+      hedgePercent: Number.NaN,
+      maxLoss: Number.NaN,
+      riskReward: Number.NaN,
+      capturedAt: '',
+    });
+  }
+
+  return recovered;
+}
+
+function AllMarkedOpportunitiesView({ rows, loading }: { rows: OptionRow[]; loading: boolean }) {
+  const [opportunities, setOpportunities] = useState<MarkedOpportunity[]>([]);
+
+  useEffect(() => {
+    const refresh = () => {
+      const persisted = readMarkedOpportunities();
+      const legacy = recoverLegacyMarkedOpportunities(rows, persisted);
+      setOpportunities([...persisted, ...legacy].sort((a, b) =>
+        a.daysToMaturity - b.daysToMaturity || a.strategyLabel.localeCompare(b.strategyLabel),
+      ));
+    };
+    refresh();
+    window.addEventListener(MARKS_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(MARKS_CHANGED_EVENT, refresh);
+  }, [rows]);
+
+  const coveredCount = opportunities.filter((item) => item.strategy === 'covered-call').length;
+  const spreadCount = opportunities.filter((item) => item.strategy === 'bull-call-spread').length;
+
+  return (
+    <section className="marked-page mx-auto max-w-[1680px] px-4 py-5 sm:px-6 sm:py-7">
+      <div className="marked-page-hero">
+        <div className="strategy-icon marked-page-icon"><ClipboardList className="size-6" /></div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl font-black tracking-tight">فرصت‌های نشان‌شده</h2>
+            <Badge className="bg-amber-100 text-amber-900">{number.format(opportunities.length)} مورد</Badge>
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            همه انتخاب‌ها از تمام استراتژی‌ها، مرتب‌شده بر اساس نزدیک‌ترین سررسید
+          </p>
+        </div>
+        <div className="marked-summary">
+          <span><strong>{number.format(coveredCount)}</strong> Covered Call</span>
+          <span><strong>{number.format(spreadCount)}</strong> Bull Call Spread</span>
+        </div>
+        <Button className="print-button" variant="outline" onClick={() => window.print()} disabled={!opportunities.length}>
+          <Printer /> چاپ / ذخیره PDF
+        </Button>
+      </div>
+
+      <div className="marked-report-meta">
+        <span>گزارش نشان‌شده‌های آپشن‌فایندر</span>
+        <span>{new Date().toLocaleString('fa-IR', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+      </div>
+
+      {loading && opportunities.length === 0 ? (
+        <LoadingChain />
+      ) : opportunities.length === 0 ? (
+        <div className="marked-empty">
+          <Star className="size-9 text-amber-500" />
+          <h3 className="mt-3 text-lg font-black">هنوز فرصتی نشان نشده است</h3>
+          <p className="mt-1 text-sm text-muted-foreground">در جدول هر استراتژی، دکمه ستاره را بزنید تا آن فرصت اینجا اضافه شود.</p>
+        </div>
+      ) : (
+        <div className="marked-report-table-wrap">
+          <Table className="marked-report-table text-xs">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead>ردیف</TableHead>
+                <TableHead>استراتژی</TableHead>
+                <TableHead>دارایی پایه</TableHead>
+                <TableHead>قراردادها</TableHead>
+                <TableHead>تاریخ سررسید</TableHead>
+                <TableHead>روز مانده</TableHead>
+                <TableHead>قیمت اعمال</TableHead>
+                <TableHead>YTM</TableHead>
+                <TableHead>حداکثر بازده</TableHead>
+                <TableHead>سر‌به‌سر</TableHead>
+                <TableHead>ریسک / پوشش</TableHead>
+                <TableHead>وضعیت</TableHead>
+                <TableHead className="report-actions">حذف</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {opportunities.map((item, index) => (
+                <TableRow key={`${item.strategy}-${item.id}`} className={item.activeTrading ? '' : 'inactive-strategy-row'}>
+                  <TableCell className="font-bold text-slate-400">{number.format(index + 1)}</TableCell>
+                  <TableCell>
+                    <Badge className={item.strategy === 'covered-call' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}>
+                      {item.strategyLabel}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="font-black">{normalizePersian(item.underlying)}</TableCell>
+                  <TableCell>
+                    <div className="report-contracts">
+                      <strong>{normalizePersian(item.primaryTicker)}</strong>
+                      {item.secondaryTicker && <><span>←</span><strong>{normalizePersian(item.secondaryTicker)}</strong></>}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <strong>{item.maturity}</strong>
+                    {item.maturityGregorian && item.maturityGregorian !== item.maturity &&
+                      <span className="report-secondary-date">{item.maturityGregorian}</span>}
+                  </TableCell>
+                  <TableCell>{number.format(item.daysToMaturity)}</TableCell>
+                  <TableCell>
+                    {formatNumber(item.primaryStrike)}
+                    {item.secondaryStrike !== undefined && ` ← ${formatNumber(item.secondaryStrike)}`}
+                  </TableCell>
+                  <TableCell className="font-black text-emerald-700">{formatPercent(item.ytmPercent)}</TableCell>
+                  <TableCell className="font-black">{formatPercent(item.maxReturnPercent)}</TableCell>
+                  <TableCell>{formatNumber(Number.isFinite(item.breakEven) ? Math.round(item.breakEven) : undefined)}</TableCell>
+                  <TableCell>
+                    {item.strategy === 'bull-call-spread'
+                      ? <>R/R: <strong>{typeof item.riskReward === 'number' && Number.isFinite(item.riskReward) ? decimal.format(item.riskReward) : '—'}</strong></>
+                      : <>پوشش: <strong>{formatPercent(item.hedgePercent)}</strong></>}
+                  </TableCell>
+                  <TableCell>
+                    <Badge className={item.activeTrading ? 'market-active' : 'market-inactive'}>
+                      {item.activeTrading ? 'فعال' : 'غیرفعال'}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="report-actions">
+                    <button
+                      type="button"
+                      className="remove-mark-button"
+                      onClick={() => removePersistedMark(item)}
+                      aria-label={`حذف ${item.primaryTicker} از نشان‌شده‌ها`}
+                      title="حذف نشان"
+                    >
+                      <Trash2 className="size-4" />
+                    </button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      {opportunities.some((item) => !item.capturedAt) && (
+        <p className="legacy-marks-note">بعضی انتخاب‌ها مربوط به نسخه قبلی‌اند؛ اطلاعات پایه نمایش داده شده و مقادیر محاسباتی پس از نشان‌گذاری دوباره تکمیل می‌شوند.</p>
+      )}
+    </section>
   );
 }
 
@@ -987,7 +1301,7 @@ function CoveredCallView({
   const [volatility, setVolatility] = useState('');
   const [riskFreeRate, setRiskFreeRate] = useState('');
   const [dividendYield, setDividendYield] = useState('0');
-  const { markedIds, toggleMarked } = usePersistedMarks('option-finder:covered-call-marks');
+  const { markedIds, toggleMarked } = usePersistedMarks(COVERED_CALL_MARKS_KEY);
   const selectedRows = useMemo(
     () => rowsForUnderlying(rows, selectedUnderlying),
     [rows, selectedUnderlying],
@@ -1068,7 +1382,23 @@ function CoveredCallView({
           distanceToMaxProfitPercent,
           blackScholesPrice,
           marked: markedIds.has(option.id),
-          toggleMarked: () => toggleMarked(option.id),
+          toggleMarked: () => toggleMarked(option.id, {
+            id: option.id,
+            strategy: 'covered-call',
+            strategyLabel: 'Covered Call',
+            underlying: selectedUnderlying,
+            maturity: option.maturityJalali || option.maturity,
+            maturityGregorian: option.maturity,
+            daysToMaturity: option.daysToMaturity,
+            primaryTicker: option.ticker,
+            primaryStrike: option.strikePrice,
+            activeTrading,
+            breakEven,
+            maxReturnPercent,
+            ytmPercent,
+            hedgePercent,
+            capturedAt: new Date().toISOString(),
+          }),
         };
       })
       .sort((a, b) => Number(b.activeTrading) - Number(a.activeTrading) || b.maxReturnPercent - a.maxReturnPercent);
@@ -1081,6 +1411,7 @@ function CoveredCallView({
     riskFreeRateValue,
     selectedMaturity,
     selectedRows,
+    selectedUnderlying,
     toggleMarked,
     volatilityValue,
   ]);
@@ -1354,7 +1685,7 @@ function BullCallSpreadView({
   const [volatility, setVolatility] = useState('');
   const [riskFreeRate, setRiskFreeRate] = useState('');
   const [dividendYield, setDividendYield] = useState('0');
-  const { markedIds, toggleMarked } = usePersistedMarks('option-finder:bull-call-spread-marks');
+  const { markedIds, toggleMarked } = usePersistedMarks(BULL_CALL_MARKS_KEY);
   const selectedRows = useMemo(
     () => rowsForUnderlying(rows, selectedUnderlying),
     [rows, selectedUnderlying],
@@ -1463,7 +1794,27 @@ function BullCallSpreadView({
           riskReward,
           blackScholesPrice,
           marked: markedIds.has(combinationId),
-          toggleMarked: () => toggleMarked(combinationId),
+          toggleMarked: () => toggleMarked(combinationId, {
+            id: combinationId,
+            strategy: 'bull-call-spread',
+            strategyLabel: 'Bull Call Spread',
+            underlying: selectedUnderlying,
+            maturity: longCall.maturityJalali || longCall.maturity,
+            maturityGregorian: longCall.maturity,
+            daysToMaturity: longCall.daysToMaturity,
+            primaryTicker: longCall.ticker,
+            secondaryTicker: shortCall.ticker,
+            primaryStrike: longCall.strikePrice,
+            secondaryStrike: shortCall.strikePrice,
+            activeTrading,
+            breakEven,
+            maxReturnPercent,
+            ytmPercent,
+            hedgePercent,
+            maxLoss,
+            riskReward,
+            capturedAt: new Date().toISOString(),
+          }),
         });
       }
     }
@@ -1478,6 +1829,7 @@ function BullCallSpreadView({
     riskFreeRateValue,
     selectedMaturity,
     selectedRows,
+    selectedUnderlying,
     toggleMarked,
     volatilityValue,
   ]);

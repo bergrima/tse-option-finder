@@ -55,11 +55,6 @@ export async function GET(request: Request) {
     return Response.json({
       volatilityPercent,
       observations: observations.length,
-      tradingDaysPerYear: TRADING_DAYS_PER_YEAR,
-      newestDate: observations[0]?.date ?? 0,
-      oldestDate: observations.at(-1)?.date ?? 0,
-      method: 'انحراف معیار بازده لگاریتمی قیمت پایانی، سالانه‌شده با ۲۵۲ روز معاملاتی',
-      fetchedAt: new Date().toISOString(),
     }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
   } catch (reason) {
     return Response.json({
