@@ -205,6 +205,11 @@ function formatPercent(value: number) {
   return Number.isFinite(value) ? `${decimal.format(value)}٪` : '—';
 }
 
+function formatSignedPercent(value: number) {
+  if (!Number.isFinite(value)) return '—';
+  return `${value > 0 ? '+' : ''}${decimal.format(value)}٪`;
+}
+
 function normalCdf(value: number) {
   const sign = value < 0 ? -1 : 1;
   const x = Math.abs(value) / Math.sqrt(2);
@@ -298,11 +303,11 @@ const coveredCallColumns = coveredCallColumn.columns([
   }),
   coveredCallColumn.accessor('hedgePercent', {
     header: 'فاصله تا سر به سر',
-    cell: (context) => <span className="risk-chip">{formatPercent(context.getValue())}</span>,
+    cell: (context) => <span className="risk-chip">{formatSignedPercent(context.getValue())}</span>,
   }),
   coveredCallColumn.accessor('distanceToMaxProfitPercent', {
     header: 'فاصله تا سود حداکثر',
-    cell: (context) => <span className="target-chip">{formatPercent(context.getValue())}</span>,
+    cell: (context) => <span className="target-chip">{formatSignedPercent(context.getValue())}</span>,
   }),
   coveredCallColumn.accessor('maxReturnPercent', {
     header: 'حداکثر بازده',
@@ -394,11 +399,11 @@ const bullCallColumns = bullCallColumn.columns([
   }),
   bullCallColumn.accessor('hedgePercent', {
     header: 'فاصله تا سر به سر',
-    cell: (context) => <span className="risk-chip">{formatPercent(context.getValue())}</span>,
+    cell: (context) => <span className="risk-chip">{formatSignedPercent(context.getValue())}</span>,
   }),
   bullCallColumn.accessor('distanceToMaxProfitPercent', {
     header: 'فاصله تا حداکثر بازده',
-    cell: (context) => <span className="target-chip">{formatPercent(context.getValue())}</span>,
+    cell: (context) => <span className="target-chip">{formatSignedPercent(context.getValue())}</span>,
   }),
   bullCallColumn.accessor('maxLoss', {
     header: 'حداکثر ضرر',
@@ -1028,7 +1033,7 @@ function CoveredCallView({
           ? (Math.pow(maturityFactor, 365 / option.daysToMaturity) - 1) * 100
           : Number.NaN;
         const hedgePercent = purchaseAsk > 0
-          ? ((purchaseAsk - breakEven) / purchaseAsk) * 100
+          ? ((breakEven - purchaseAsk) / purchaseAsk) * 100
           : Number.NaN;
         const distanceToMaxProfitPercent = purchaseAsk > 0
           ? ((option.strikePrice - purchaseAsk) / purchaseAsk) * 100
@@ -1306,7 +1311,7 @@ function CoveredCallView({
           <div className="strategy-formula-note">
             <CircleDollarSign className="size-4 shrink-0" />
             خرید دارایی پایه با Ask و فروش کال با Bid محاسبه می‌شود. کارمزد خرید دارایی، فروش آپشن، اعمال و مالیات تسویه سهام در بازده خالص لحاظ شده‌اند؛ ETF از مالیات تسویه معاف است. YTM بازده مرکب سالانه است و ردیف خاکستری سفارش معتبر دوطرفه ندارد.
-            فاصله تا سود حداکثر، فاصله درصدی Ask دارایی پایه تا قیمت اعمال است؛ مقدار منفی یعنی قیمت فعلی از آستانه سود حداکثر عبور کرده است. ارزش بلک–شولز با آخرین معامله دارایی پایه محاسبه می‌شود.
+            علامت هر دو ستون فاصله یکسان است: مثبت یعنی دارایی پایه باید به همان درصد رشد کند تا به نقطه برسد؛ منفی یعنی آن نقطه به همان درصد پایین‌تر از قیمت فعلی است؛ صفر یعنی قیمت فعلی تقریباً روی نقطه قرار دارد. فاصله تا سود حداکثر بر مبنای قیمت اعمال است. ارزش بلک–شولز با آخرین معامله دارایی پایه محاسبه می‌شود.
             {activeBook && <span className="whitespace-nowrap">نوع دارایی: <strong>{activeBook.assetType}</strong></span>}
             {activeMaturity && <strong className="mr-auto whitespace-nowrap">سررسید: {activeMaturity.jalali || activeMaturity.gregorian}</strong>}
           </div>
@@ -1405,7 +1410,7 @@ function BullCallSpreadView({
           ? (Math.pow(returnFactor, 365 / longCall.daysToMaturity) - 1) * 100
           : Number.NaN;
         const riskReward = maxLoss > 0 ? maxProfit / maxLoss : Number.NaN;
-        const hedgePercent = spot > 0 ? ((spot - breakEven) / spot) * 100 : Number.NaN;
+        const hedgePercent = spot > 0 ? ((breakEven - spot) / spot) * 100 : Number.NaN;
         const distanceToMaxProfitPercent = spot > 0
           ? ((shortCall.strikePrice - spot) / spot) * 100
           : Number.NaN;
@@ -1688,6 +1693,7 @@ function BullCallSpreadView({
           <div className="strategy-formula-note">
             <CircleDollarSign className="size-4 shrink-0" />
             کال پایین‌تر با Ask خرید و کال بالاتر با Bid فروخته می‌شود؛ اعتبار خالص فروش کال مستقیماً از هزینه خرید کم شده است. حداکثر ضرر برابر بدهی خالص ورود و R/R برابر حداکثر سود تقسیم بر حداکثر ضرر است. کارمزد خرید و فروش آپشن، اعمال و مالیات تسویه سهام در محاسبات لحاظ شده‌اند.
+            علامت فاصله‌ها یکسان است: مثبت یعنی قیمت دارایی پایه باید رشد کند تا به نقطه برسد؛ منفی یعنی نقطه هدف پایین‌تر از قیمت فعلی است؛ صفر یعنی قیمت فعلی تقریباً روی آن نقطه قرار دارد.
             ردیف خاکستری یعنی حداقل یکی از دو کال دفتر سفارش دوطرفه فعال ندارد.
             {activeMaturity && <strong className="mr-auto whitespace-nowrap">سررسید: {activeMaturity.jalali || activeMaturity.gregorian}</strong>}
           </div>
