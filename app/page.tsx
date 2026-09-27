@@ -82,12 +82,14 @@ type OptionPair = {
 };
 
 type View = 'chain' | 'strategies' | 'covered-call' | 'bull-call-spread';
+type Moneyness = 'ITM' | 'ATM' | 'OTM';
 
 type CoveredCallItem = {
   id: string;
   activeTrading: boolean;
   lastPrice: number;
   ticker: string;
+  moneyness: Moneyness;
   strikePrice: number;
   openInterest: number;
   bid: number;
@@ -106,7 +108,9 @@ type BullCallSpreadItem = {
   id: string;
   activeTrading: boolean;
   longTicker: string;
+  longMoneyness: Moneyness;
   shortTicker: string;
+  shortMoneyness: Moneyness;
   longLast: number;
   shortLast: number;
   longStrike: number;
@@ -168,6 +172,11 @@ function normalizePersian(value: string) {
 
 function getMaturityKey(row: OptionRow) {
   return `${row.maturity}|${row.maturityJalali}|${row.daysToMaturity}`;
+}
+
+function getCallMoneyness(spot: number, strike: number): Moneyness {
+  if (spot === strike) return 'ATM';
+  return spot > strike ? 'ITM' : 'OTM';
 }
 
 function findDefaultUnderlying(rows: OptionRow[]) {
@@ -279,6 +288,10 @@ const coveredCallColumns = coveredCallColumn.columns([
     header: 'نام کال',
     cell: (context) => <strong>{normalizePersian(context.getValue())}</strong>,
   }),
+  coveredCallColumn.accessor('moneyness', {
+    header: 'ITM / OTM',
+    cell: (context) => <MoneynessBadge value={context.getValue()} />,
+  }),
   coveredCallColumn.accessor('ytmPercent', {
     header: 'YTM',
     cell: (context) => <strong className="text-emerald-700">{formatPercent(context.getValue())}</strong>,
@@ -351,6 +364,10 @@ const bullCallColumns = bullCallColumn.columns([
     header: 'کال خریداری‌شده',
     cell: (context) => <strong className="text-blue-800">{normalizePersian(context.getValue())}</strong>,
   }),
+  bullCallColumn.accessor('longMoneyness', {
+    header: 'وضعیت کال خرید',
+    cell: (context) => <MoneynessBadge value={context.getValue()} />,
+  }),
   bullCallColumn.accessor('longStrike', {
     header: 'استرایک کال خرید',
     cell: (context) => formatNumber(context.getValue()),
@@ -358,6 +375,10 @@ const bullCallColumns = bullCallColumn.columns([
   bullCallColumn.accessor('shortTicker', {
     header: 'کال فروخته‌شده',
     cell: (context) => <strong className="text-amber-800">{normalizePersian(context.getValue())}</strong>,
+  }),
+  bullCallColumn.accessor('shortMoneyness', {
+    header: 'وضعیت کال فروش',
+    cell: (context) => <MoneynessBadge value={context.getValue()} />,
   }),
   bullCallColumn.accessor('shortStrike', {
     header: 'استرایک کال فروش',
@@ -1030,6 +1051,7 @@ function CoveredCallView({
           activeTrading,
           lastPrice: option.lastPrice,
           ticker: option.ticker,
+          moneyness: getCallMoneyness(activeBook?.last || option.underlyingLast, option.strikePrice),
           strikePrice: option.strikePrice,
           openInterest: option.openInterest,
           bid: option.bid,
@@ -1359,7 +1381,7 @@ function BullCallSpreadView({
       .sort((a, b) => a.strikePrice - b.strikePrice);
     const combinations: BullCallSpreadItem[] = [];
     const settlementTax = activeBook?.isEtf ? 0 : STOCK_SETTLEMENT_TAX;
-    const spot = activeBook?.last ?? 0;
+    const spot = activeBook?.last || selectedRows[0]?.underlyingLast || 0;
 
     for (let longIndex = 0; longIndex < calls.length; longIndex += 1) {
       const longCall = calls[longIndex];
@@ -1414,7 +1436,9 @@ function BullCallSpreadView({
           id: combinationId,
           activeTrading,
           longTicker: longCall.ticker,
+          longMoneyness: getCallMoneyness(spot, longCall.strikePrice),
           shortTicker: shortCall.ticker,
+          shortMoneyness: getCallMoneyness(spot, shortCall.strikePrice),
           longLast: longCall.lastPrice,
           shortLast: shortCall.lastPrice,
           longStrike: longCall.strikePrice,
@@ -1819,6 +1843,10 @@ function MiniStatCard({ label, value, tone }: { label: string; value: number; to
       <span>{label}</span><strong>{number.format(value)}</strong>
     </div>
   );
+}
+
+function MoneynessBadge({ value }: { value: Moneyness }) {
+  return <span className={`moneyness-badge moneyness-${value.toLowerCase()}`}>{value}</span>;
 }
 
 function MiniStat({ label, value }: { label: string; value: string }) {
