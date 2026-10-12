@@ -402,8 +402,49 @@ button, input, select { font-family: inherit; }
 }
 
 .strategy-icon-blue { background: #eff6ff; color: #1d4ed8; }
+.strategy-icon-violet { background: #f5f3ff; color: #6d28d9; }
 
 .bull-call-hero { background: linear-gradient(120deg, white 45%, #eff6ff); }
+.conversion-hero { background: linear-gradient(120deg, white 45%, #f5f3ff); }
+
+.existing-underlying-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.8rem;
+  background: white;
+  padding: 0.55rem 0.75rem;
+  color: #475569;
+  text-align: right;
+  transition: 160ms ease;
+}
+
+.existing-underlying-toggle:hover { border-color: #6ee7b7; }
+
+.existing-underlying-toggle-active {
+  border-color: #34d399;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.existing-underlying-check {
+  display: grid;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 900;
+}
+
+.existing-underlying-toggle strong,
+.existing-underlying-toggle small { display: block; }
+.existing-underlying-toggle strong { font-size: 0.72rem; }
+.existing-underlying-toggle small { margin-top: 0.1rem; font-size: 0.6rem; opacity: 0.75; }
 
 .strategy-tag {
   border: 1px solid #e2e8f0;
@@ -460,6 +501,11 @@ button, input, select { font-family: inherit; }
 
 .market-active { background: #dcfce7; color: #166534; }
 .market-inactive { background: #fee2e2; color: #991b1b; }
+.inactive-reason-badge {
+  cursor: help;
+  text-decoration: underline dotted rgb(153 27 27 / 55%);
+  text-underline-offset: 0.2rem;
+}
 .inactive-strategy-row td { background: #f8fafc; color: #94a3b8; }
 .inactive-strategy-row:hover td { background: #f1f5f9; }
 .risk-chip {
@@ -572,6 +618,207 @@ button, input, select { font-family: inherit; }
   background: #fffbeb;
   color: #d97706;
   box-shadow: 0 4px 12px rgb(217 119 6 / 10%);
+}
+
+.chart-button {
+  display: inline-flex;
+  min-width: 4.4rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border: 1px solid #a7f3d0;
+  border-radius: 0.55rem;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 0.65rem;
+  font-weight: 900;
+  transition: 150ms ease;
+}
+
+.chart-button:hover {
+  border-color: #10b981;
+  background: #d1fae5;
+  box-shadow: 0 4px 12px rgb(5 150 105 / 13%);
+  transform: translateY(-1px);
+}
+
+.chart-button-blue { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+.chart-button-blue:hover { border-color: #60a5fa; background: #dbeafe; box-shadow: 0 4px 12px rgb(37 99 235 / 12%); }
+.chart-button-violet { border-color: #ddd6fe; background: #f5f3ff; color: #6d28d9; }
+.chart-button-violet:hover { border-color: #a78bfa; background: #ede9fe; box-shadow: 0 4px 12px rgb(109 40 217 / 12%); }
+
+.payoff-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  place-items: center;
+  overflow-y: auto;
+  background: rgb(15 23 42 / 62%);
+  padding: 1rem;
+  backdrop-filter: blur(7px);
+  animation: payoff-backdrop-in 150ms ease-out;
+}
+
+.payoff-modal {
+  width: min(100%, 58rem);
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 65%);
+  border-radius: 1.25rem;
+  background: #fff;
+  box-shadow: 0 30px 90px rgb(15 23 42 / 35%);
+  animation: payoff-modal-in 190ms ease-out;
+}
+
+.payoff-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 1.15rem 1.25rem;
+  background: linear-gradient(120deg, #f8fafc, #ecfdf5);
+}
+
+.payoff-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: #047857;
+  font-size: 0.68rem;
+  font-weight: 900;
+}
+
+.payoff-modal-head h3 { margin-top: 0.35rem; color: #0f172a; font-size: 1.15rem; font-weight: 950; }
+.payoff-modal-head p { margin-top: 0.25rem; color: #64748b; font-size: 0.7rem; }
+
+.payoff-close {
+  display: grid;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.7rem;
+  background: white;
+  color: #64748b;
+  transition: 150ms ease;
+}
+
+.payoff-close:hover { border-color: #fda4af; background: #fff1f2; color: #be123c; }
+.payoff-close:focus-visible { outline: 3px solid rgb(16 185 129 / 28%); outline-offset: 2px; }
+
+.payoff-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  padding: 0.9rem 1.25rem 0;
+}
+
+.payoff-metric {
+  display: flex;
+  min-height: 3.55rem;
+  flex-direction: column;
+  justify-content: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  background: #f8fafc;
+  padding: 0.55rem 0.7rem;
+}
+
+.payoff-metric span { color: #64748b; font-size: 0.62rem; font-weight: 700; }
+.payoff-metric strong { margin-top: 0.18rem; color: #0f172a; font-size: 0.95rem; font-weight: 950; }
+.payoff-metric-profit { border-color: #a7f3d0; background: #ecfdf5; }
+.payoff-metric-profit strong { color: #047857; }
+.payoff-metric-loss { border-color: #fecdd3; background: #fff1f2; }
+.payoff-metric-loss strong { color: #be123c; }
+.payoff-metric-spot { border-color: #bfdbfe; background: #eff6ff; }
+.payoff-metric-spot strong { color: #1d4ed8; }
+
+.payoff-chart-shell {
+  position: relative;
+  margin: 0.8rem 1.25rem 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.95rem;
+  background: linear-gradient(180deg, #fff, #fbfdff);
+  padding: 0.45rem;
+}
+
+.payoff-chart-shell svg { display: block; width: 100%; height: auto; min-height: 19rem; overflow: visible; }
+.payoff-grid-line { stroke: #e2e8f0; stroke-width: 1; stroke-dasharray: 3 5; }
+.payoff-grid-line-x { opacity: 0.65; }
+.payoff-axis-label { fill: #64748b; font-size: 10px; font-family: Tahoma, Arial, sans-serif; }
+.payoff-zero-line { stroke: #334155; stroke-width: 1.4; }
+.payoff-line { fill: none; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+.payoff-line-profit { stroke: #059669; }
+.payoff-line-loss { stroke: #e11d48; }
+.payoff-marker { stroke: #f59e0b; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.payoff-marker-1 { stroke: #8b5cf6; }
+.payoff-marker-label { fill: #92400e; font-size: 9px; font-weight: 800; font-family: Tahoma, Arial, sans-serif; }
+.payoff-spot-line { stroke: #2563eb; stroke-width: 1.5; stroke-dasharray: 2 4; }
+.payoff-spot-label { fill: #1d4ed8; font-size: 9px; font-weight: 900; font-family: Tahoma, Arial, sans-serif; }
+.payoff-hover-line { stroke: #0f172a; stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.55; }
+.payoff-dot-profit { fill: #fff; stroke: #059669; stroke-width: 3; }
+.payoff-dot-loss { fill: #fff; stroke: #e11d48; stroke-width: 3; }
+.payoff-hit-area { cursor: crosshair; touch-action: none; }
+
+.payoff-tooltip {
+  position: absolute;
+  top: 0.75rem;
+  z-index: 3;
+  display: grid;
+  min-width: 9.5rem;
+  gap: 0.3rem;
+  transform: translateX(-50%);
+  border: 1px solid #cbd5e1;
+  border-radius: 0.65rem;
+  background: rgb(255 255 255 / 96%);
+  padding: 0.55rem 0.65rem;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
+  color: #475569;
+  font-size: 0.64rem;
+  pointer-events: none;
+  direction: rtl;
+}
+
+.payoff-tooltip span { display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; }
+
+.payoff-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.8rem 1.25rem 1.1rem;
+  color: #64748b;
+  font-size: 0.64rem;
+}
+
+.payoff-chart-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.payoff-chart-legend i { display: inline-block; width: 0.75rem; height: 0.22rem; border-radius: 999px; }
+.payoff-chart-legend .legend-profit { background: #10b981; }
+.payoff-chart-legend .legend-loss { background: #f43f5e; }
+.payoff-chart-legend .legend-spot { height: 0.75rem; width: 0.15rem; background: #2563eb; }
+.payoff-chart-legend small { margin-right: auto; }
+
+@keyframes payoff-backdrop-in { from { opacity: 0; } }
+@keyframes payoff-modal-in { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
+
+@media (max-width: 640px) {
+  .payoff-modal-backdrop { align-items: end; padding: 0; }
+  .payoff-modal { max-height: 94vh; overflow-y: auto; border-radius: 1.25rem 1.25rem 0 0; }
+  .payoff-modal-head { padding: 1rem; }
+  .payoff-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: 0.85rem; }
+  .payoff-chart-shell { margin-inline: 0.4rem; overflow-x: auto; }
+  .payoff-chart-shell svg { width: 46rem; max-width: none; }
+  .payoff-chart-legend { padding-inline: 0.9rem; }
+  .payoff-chart-legend small { width: 100%; margin-right: 0; }
 }
 
 .moneyness-badge {

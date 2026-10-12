@@ -31,6 +31,24 @@ if errorlevel 1 (
   )
 )
 
+set "PYTHON_COMMAND=python"
+where python >nul 2>nul
+if errorlevel 1 (
+  if exist "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" (
+    set "PYTHON_COMMAND=%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
+  ) else (
+    echo Python was not found.
+    echo Install Python 3.12 or newer, then run this file again.
+    pause
+    exit /b 1
+  )
+)
+
+if not exist "backend\.venv\Scripts\python.exe" call "%PYTHON_COMMAND%" -m venv "backend\.venv"
+"backend\.venv\Scripts\python.exe" -c "import fastapi, uvicorn" >nul 2>nul
+if errorlevel 1 call "backend\.venv\Scripts\python.exe" -m pip install -r "backend\requirements.txt"
+start "Option Finder Financial Service" /b "backend\.venv\Scripts\python.exe" -m uvicorn financial_service.main:app --app-dir backend --host 127.0.0.1 --port 8000
+
 if not exist "node_modules" call "%PNPM_COMMAND%" install
 start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 3; Start-Process 'http://localhost:3000'"
 if exist "node_modules\.bin\vinext.cmd" (

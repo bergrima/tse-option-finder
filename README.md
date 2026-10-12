@@ -20,6 +20,7 @@
 - ادامه‌ی کار با منبع پاسخ‌گو در صورت قطعی یکی از دو بازار
 - بخش استراتژی و تحلیل Covered Call
 - تحلیل Bull Call Spread با ترکیب تمام کال‌های هر سررسید
+- شناسایی Conversion با تطبیق Call و Put هم‌قیمت و هم‌سررسید و محاسبه بازده قابل اجرا
 - محاسبه نقطه سر‌به‌سر، بازده خالص، YTM و پوشش ریسک با Bid/Ask واقعی
 - لحاظ کارمزد خرید دارایی، فروش آپشن، اعمال و مالیات تسویه سهام
 - تشخیص خودکار سهام و ETF و نمایش قراردادهای فاقد بازار دوطرفه فعال
@@ -33,6 +34,18 @@
 pnpm install
 pnpm dev
 ```
+
+محاسبات مالی در سرویس Python/FastAPI داخل پوشه `backend` اجرا می‌شوند. برای اجرای دستی محیط توسعه، ابتدا سرویس مالی را اجرا کنید:
+
+```powershell
+python -m venv backend/.venv
+backend/.venv/Scripts/python.exe -m pip install -r backend/requirements.txt
+backend/.venv/Scripts/python.exe -m uvicorn financial_service.main:app --app-dir backend --port 8000
+```
+
+سپس رابط React را با `pnpm dev` اجرا کنید. فایل `run-windows.cmd` هر دو سرویس را خودکار اجرا می‌کند.
+
+در محیط production، مقدار `FINANCIAL_API_URL` باید آدرس سرویس Python مستقرشده باشد. دریافت داده TSETMC و polling همچنان در لایه TypeScript باقی مانده‌اند؛ فقط Black–Scholes و محاسبات Covered Call، Bull Call Spread و Conversion در Python هستند.
 
 داده‌ها از endpointهای زیر دریافت می‌شوند:
 

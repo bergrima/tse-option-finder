@@ -1,8 +1,12 @@
+import { fetchTsetmcJson } from '@/lib/tsetmc-api';
+
 type Market = { code: 1 | 2; name: 'بورس' | 'فرابورس' };
 type RawOption = Record<string, unknown>;
 
-const MARKETS: Market[] = [{ code: 1, name: 'بورس' }, { code: 2, name: 'فرابورس' }];
-const TSETMC_URL = 'https://cdn.tsetmc.com/api/Instrument/GetInstrumentOptionMarketWatch';
+const MARKETS: Market[] = [
+  { code: 1, name: 'بورس' },
+  { code: 2, name: 'فرابورس' },
+];
 
 function numeric(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value ?? 0);
@@ -28,7 +32,10 @@ function underlyingFrom(row: RawOption): string {
   if (explicit) return explicit;
   const description = text(row.lVal30_C ?? row.description_C);
   const match = description.match(/اختيارخ\s+([^\-–]+)/);
-  return match?.[1]?.trim() ?? description.split('-')[0].replace('اختيارخ', '').trim();
+  return (
+    match?.[1]?.trim() ??
+    description.split('-')[0].replace('اختيارخ', '').trim()
+  );
 }
 
 function makeOption(row: RawOption, market: Market, kind: 'C' | 'P') {
@@ -54,7 +61,9 @@ function makeOption(row: RawOption, market: Market, kind: 'C' | 'P') {
     maturityJalali: jalaliMaturity(description),
     openInterest: numeric(row[`oP_${kind}`] ?? row[`oi_${kind}`]),
     volume: numeric(row[`qTotTran5J_${kind}`] ?? row[`volume_${kind}`]),
-    underlyingLast: numeric(row.pDrCotVal_UA ?? row.pClosing_UA ?? row.close_UA),
+    underlyingLast: numeric(
+      row.pDrCotVal_UA ?? row.pClosing_UA ?? row.close_UA,
+    ),
     underlyingYesterday: numeric(row.priceYesterday_UA ?? row.yesterday_UA),
   };
 }
@@ -63,20 +72,21 @@ async function fetchMarket(market: Market) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
-    const response = await fetch(`${TSETMC_URL}/${market.code}`, {
-      headers: {
-        Accept: 'application/json',
-        'Cache-Control': 'no-cache',
-        'User-Agent': 'Mozilla/5.0 OptionFinder/1.0',
-      },
+    const payload = await fetchTsetmcJson<{
+      instrumentOptMarketWatch?: RawOption[];
+    }>({
+      directPath: `Instrument/GetInstrumentOptionMarketWatch/${market.code}`,
+      proxyPath: `options/${market.code}`,
       signal: controller.signal,
-      cache: 'no-store',
     });
-    if (!response.ok) throw new Error(`${market.name}: پاسخ ${response.status}`);
-    const payload = (await response.json()) as { instrumentOptMarketWatch?: RawOption[] };
     const raw = payload.instrumentOptMarketWatch;
-    if (!Array.isArray(raw)) throw new Error(`${market.name}: ساختار داده نامعتبر است`);
-    return raw.flatMap((row) => [makeOption(row, market, 'C'), makeOption(row, market, 'P')])
+    if (!Array.isArray(raw))
+      throw new Error(`${market.name}: ساختار داده نامعتبر است`);
+    return raw
+      .flatMap((row) => [
+        makeOption(row, market, 'C'),
+        makeOption(row, market, 'P'),
+      ])
       .filter((option) => option.ticker);
   } finally {
     clearTimeout(timeout);
@@ -85,22 +95,38 @@ async function fetchMarket(market: Market) {
 
 export async function GET() {
   const results = await Promise.allSettled(MARKETS.map(fetchMarket));
-  const data = results.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
-  const warnings = results.flatMap((result) => result.status === 'rejected'
-    ? [result.reason instanceof Error ? result.reason.message : String(result.reason)] : []);
+  const data = results.flatMap((result) =>
+    result.status === 'fulfilled' ? result.value : [],
+  );
+  const warnings = results.flatMap((result) =>
+    result.status === 'rejected'
+      ? [
+          result.reason instanceof Error
+            ? result.reason.message
+            : String(result.reason),
+        ]
+      : [],
+  );
 
   if (data.length === 0) {
-    return Response.json({
-      error: 'هیچ‌یک از منابع TSETMC پاسخ ندادند. اتصال اینترنت یا دسترسی به cdn.tsetmc.com را بررسی کنید.',
-      details: warnings,
-    }, { status: 502 });
+    return Response.json(
+      {
+        error:
+          'هیچ‌یک از منابع TSETMC پاسخ ندادند. اتصال اینترنت یا دسترسی به cdn.tsetmc.com را بررسی کنید.',
+        details: warnings,
+      },
+      { status: 502 },
+    );
   }
 
-  return Response.json({
-    data,
-    meta: {
-      fetchedAt: new Date().toISOString(),
-      warnings,
+  return Response.json(
+    {
+      data,
+      meta: {
+        fetchedAt: new Date().toISOString(),
+        warnings,
+      },
     },
-  }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
+    { headers: { 'Cache-Control': 'no-store, max-age=0' } },
+  );
 }
