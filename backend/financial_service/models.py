@@ -55,7 +55,13 @@ class PricingAssumptions(ApiModel):
 
 
 class AnalyzeRequest(ApiModel):
-    strategy: Literal["covered-call", "bull-call-spread", "conversion"]
+    strategy: Literal[
+        "covered-call",
+        "bull-call-spread",
+        "bear-call-spread",
+        "conversion",
+        "long-straddle",
+    ]
     options: list[OptionRow]
     maturity_key: str
     underlying: UnderlyingExecution
@@ -83,6 +89,10 @@ class AnalysisItem(ApiModel):
     maturity_proceeds: float | None = None
     profit: float | None = None
     return_percent: float | None = None
+    lower_break_even: float | None = None
+    upper_break_even: float | None = None
+    total_premium: float | None = None
+    downside_max_profit: float | None = None
 
 
 class AnalyzeResponse(ApiModel):

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -75,12 +75,21 @@ type View =
   | 'strategies'
   | 'covered-call'
   | 'bull-call-spread'
+  | 'bear-call-spread'
   | 'conversion'
+  | 'long-straddle'
   | 'marked';
+
+const LIVE_REFRESH_INTERVAL_MS = 1_000;
 
 type MarkedOpportunity = {
   id: string;
-  strategy: 'covered-call' | 'bull-call-spread' | 'conversion';
+  strategy:
+    | 'covered-call'
+    | 'bull-call-spread'
+    | 'bear-call-spread'
+    | 'conversion'
+    | 'long-straddle';
   strategyLabel: string;
   underlying: string;
   maturity: string;
@@ -99,6 +108,9 @@ type MarkedOpportunity = {
   distanceToMaxProfitPercent: number;
   maxLoss?: number;
   riskReward?: number;
+  lowerBreakEven?: number;
+  upperBreakEven?: number;
+  totalPremium?: number;
   hasExistingUnderlying?: boolean;
   capturedAt: string;
 };
@@ -151,6 +163,7 @@ type BullCallSpreadItem = {
   distanceToMaxProfitPercent: number;
   riskReward: number;
   blackScholesPrice: number;
+  chartConfig: StrategyChartConfig;
   marked: boolean;
   toggleMarked: () => void;
   showChart: () => void;
@@ -179,6 +192,28 @@ type ConversionItem = {
   showChart: () => void;
 };
 
+type LongStraddleItem = {
+  id: string;
+  activeTrading: boolean;
+  inactiveReasons: string[];
+  callTicker: string;
+  putTicker: string;
+  strikePrice: number;
+  callAsk: number;
+  callAskVolume: number;
+  putAsk: number;
+  putAskVolume: number;
+  totalPremium: number;
+  lowerBreakEven: number;
+  upperBreakEven: number;
+  maxLoss: number;
+  downsideMaxProfit: number;
+  executableVolume: number;
+  marked: boolean;
+  toggleMarked: () => void;
+  showChart: () => void;
+};
+
 const number = new Intl.NumberFormat('fa-IR');
 const decimal = new Intl.NumberFormat('fa-IR', {
   minimumFractionDigits: 2,
@@ -188,7 +223,9 @@ const decimal = new Intl.NumberFormat('fa-IR', {
 const MARKED_OPPORTUNITIES_KEY = 'option-finder:marked-opportunities';
 const COVERED_CALL_MARKS_KEY = 'option-finder:covered-call-marks';
 const BULL_CALL_MARKS_KEY = 'option-finder:bull-call-spread-marks';
+const BEAR_CALL_MARKS_KEY = 'option-finder:bear-call-spread-marks';
 const CONVERSION_MARKS_KEY = 'option-finder:conversion-marks';
+const LONG_STRADDLE_MARKS_KEY = 'option-finder:long-straddle-marks';
 const MARKS_CHANGED_EVENT = 'option-finder:marks-changed';
 
 function formatNumber(value: number | undefined) {
@@ -207,6 +244,11 @@ function csvCell(value: string | number | undefined) {
 
 function formatPercent(value: number) {
   return Number.isFinite(value) ? `${decimal.format(value)}٪` : '—';
+}
+
+function formatYtm(value: number) {
+  if (!Number.isFinite(value)) return '—';
+  return value > 1000 ? '+۱۰۰۰٪' : formatPercent(value);
 }
 
 function formatSignedPercent(value: number) {
@@ -242,7 +284,11 @@ function removePersistedMark(opportunity: MarkedOpportunity) {
       ? COVERED_CALL_MARKS_KEY
       : opportunity.strategy === 'bull-call-spread'
         ? BULL_CALL_MARKS_KEY
-        : CONVERSION_MARKS_KEY;
+        : opportunity.strategy === 'bear-call-spread'
+          ? BEAR_CALL_MARKS_KEY
+          : opportunity.strategy === 'conversion'
+            ? CONVERSION_MARKS_KEY
+            : LONG_STRADDLE_MARKS_KEY;
   try {
     const saved = window.localStorage.getItem(storageKey);
     const values = saved ? (JSON.parse(saved) as unknown) : [];
@@ -327,7 +373,9 @@ function TradingStatusBadge({
     : `علت غیرفعال بودن:\n${inactiveReasons.map((reason) => `• ${reason}`).join('\n')}`;
   return (
     <Badge
-      className={active ? 'market-active' : 'market-inactive inactive-reason-badge'}
+      className={
+        active ? 'market-active' : 'market-inactive inactive-reason-badge'
+      }
       title={explanation}
       aria-label={explanation}
     >
@@ -390,7 +438,7 @@ const coveredCallColumns = coveredCallColumn.columns([
     header: 'YTM',
     cell: (context) => (
       <strong className="text-emerald-700">
-        {formatPercent(context.getValue())}
+        {formatYtm(context.getValue())}
       </strong>
     ),
   }),
@@ -542,7 +590,7 @@ const bullCallColumns = bullCallColumn.columns([
     header: 'YTM مؤثر سالانه',
     cell: (context) => (
       <strong className="text-emerald-700">
-        {formatPercent(context.getValue())}
+        {formatYtm(context.getValue())}
       </strong>
     ),
   }),
@@ -718,7 +766,7 @@ const conversionColumns = conversionColumn.columns([
           context.getValue() >= 0 ? 'text-emerald-700' : 'text-rose-700'
         }
       >
-        {formatPercent(context.getValue())}
+        {formatYtm(context.getValue())}
       </strong>
     ),
   }),
@@ -745,6 +793,10 @@ const conversionColumns = conversionColumn.columns([
         {formatNumber(Math.round(context.getValue()))}
       </strong>
     ),
+  }),
+  conversionColumn.accessor('executableVolume', {
+    header: 'حجم قابل اجرا',
+    cell: (context) => formatNumber(context.getValue()),
   }),
   conversionColumn.accessor('netInvestment', {
     header: 'سرمایه‌گذاری خالص',
@@ -783,16 +835,137 @@ const conversionColumns = conversionColumn.columns([
       <span className="quote-bid">{formatNumber(context.getValue())}</span>
     ),
   }),
-  conversionColumn.accessor('executableVolume', {
-    header: 'حجم قابل اجرا',
-    cell: (context) => formatNumber(context.getValue()),
-  }),
   conversionColumn.accessor('putAskVolume', {
     header: 'حجم Ask پوت',
     cell: (context) => formatNumber(context.getValue()),
   }),
   conversionColumn.accessor('callBidVolume', {
     header: 'حجم Bid کال',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+]);
+
+const longStraddleColumn = createColumnHelper<
+  typeof coveredCallFeatures,
+  LongStraddleItem
+>();
+const longStraddleColumns = longStraddleColumn.columns([
+  longStraddleColumn.accessor('marked', {
+    header: 'نشان',
+    cell: (context) => (
+      <button
+        type="button"
+        className={`mark-button ${context.getValue() ? 'mark-button-active' : ''}`}
+        onClick={context.row.original.toggleMarked}
+        aria-label={
+          context.getValue()
+            ? 'حذف از فرصت‌های منتخب'
+            : 'افزودن به فرصت‌های منتخب'
+        }
+        title={context.getValue() ? 'حذف نشان' : 'نشان‌کردن فرصت'}
+      >
+        <Star
+          className="size-4"
+          fill={context.getValue() ? 'currentColor' : 'none'}
+        />
+      </button>
+    ),
+  }),
+  longStraddleColumn.accessor('showChart', {
+    header: 'چارت',
+    cell: (context) => (
+      <button
+        type="button"
+        className="chart-button"
+        onClick={context.getValue()}
+        aria-label="نمایش نمودار سود و زیان لانگ استرادل"
+        title="نمودار سود و زیان"
+      >
+        <Activity className="size-4" /> چارت
+      </button>
+    ),
+  }),
+  longStraddleColumn.accessor('callTicker', {
+    header: 'کال خریداری‌شده',
+    cell: (context) => <strong>{normalizePersian(context.getValue())}</strong>,
+  }),
+  longStraddleColumn.accessor('putTicker', {
+    header: 'پوت خریداری‌شده',
+    cell: (context) => <strong>{normalizePersian(context.getValue())}</strong>,
+  }),
+  longStraddleColumn.accessor('strikePrice', {
+    header: 'قیمت اعمال مشترک',
+    cell: (context) => <strong>{formatNumber(context.getValue())}</strong>,
+  }),
+  longStraddleColumn.accessor('lowerBreakEven', {
+    header: 'سر‌به‌سر پایین',
+    cell: (context) => (
+      <span className="risk-chip">
+        {formatNumber(Math.round(context.getValue()))}
+      </span>
+    ),
+  }),
+  longStraddleColumn.accessor('upperBreakEven', {
+    header: 'سر‌به‌سر بالا',
+    cell: (context) => (
+      <span className="target-chip">
+        {formatNumber(Math.round(context.getValue()))}
+      </span>
+    ),
+  }),
+  longStraddleColumn.accessor('totalPremium', {
+    header: 'هزینه ورود',
+    cell: (context) => formatNumber(Math.round(context.getValue())),
+  }),
+  longStraddleColumn.accessor('maxLoss', {
+    header: 'حداکثر زیان',
+    cell: (context) => (
+      <strong className="text-rose-700">
+        {formatNumber(Math.round(context.getValue()))}
+      </strong>
+    ),
+  }),
+  longStraddleColumn.accessor('downsideMaxProfit', {
+    header: 'حداکثر سود نزولی',
+    cell: (context) => (
+      <strong className="text-emerald-700">
+        {formatNumber(Math.round(context.getValue()))}
+      </strong>
+    ),
+  }),
+  longStraddleColumn.accessor('activeTrading', {
+    header: 'وضعیت معامله',
+    cell: (context) => (
+      <TradingStatusBadge
+        active={context.getValue()}
+        inactiveReasons={context.row.original.inactiveReasons}
+        activeLabel="هر دو پایه فعال"
+        inactiveLabel="سفارش کامل نیست"
+      />
+    ),
+  }),
+  longStraddleColumn.accessor('executableVolume', {
+    header: 'حجم قابل اجرا',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  longStraddleColumn.accessor('callAsk', {
+    header: 'Ask کال',
+    cell: (context) => (
+      <span className="quote-ask">{formatNumber(context.getValue())}</span>
+    ),
+  }),
+  longStraddleColumn.accessor('callAskVolume', {
+    header: 'حجم Ask کال',
+    cell: (context) => formatNumber(context.getValue()),
+  }),
+  longStraddleColumn.accessor('putAsk', {
+    header: 'Ask پوت',
+    cell: (context) => (
+      <span className="quote-ask">{formatNumber(context.getValue())}</span>
+    ),
+  }),
+  longStraddleColumn.accessor('putAskVolume', {
+    header: 'حجم Ask پوت',
     cell: (context) => formatNumber(context.getValue()),
   }),
 ]);
@@ -811,6 +984,14 @@ export default function Home() {
   const [underlyingBook, setUnderlyingBook] =
     useState<UnderlyingOrderBook | null>(null);
   const [bookError, setBookError] = useState('');
+  const optionsRequestInFlight = useRef(false);
+  const quoteRequestInFlight = useRef(false);
+  const hasOptionsData = useRef(false);
+  const selectedUnderlyingRef = useRef('');
+
+  useEffect(() => {
+    selectedUnderlyingRef.current = selectedUnderlying;
+  }, [selectedUnderlying]);
 
   useEffect(() => {
     const refreshMarkedCount = () => {
@@ -823,6 +1004,8 @@ export default function Home() {
         keys.add(`bull-call-spread:${id}`);
       for (const id of readStringArray(CONVERSION_MARKS_KEY))
         keys.add(`conversion:${id}`);
+      for (const id of readStringArray(LONG_STRADDLE_MARKS_KEY))
+        keys.add(`long-straddle:${id}`);
       setMarkedCount(keys.size);
     };
     refreshMarkedCount();
@@ -832,6 +1015,8 @@ export default function Home() {
   }, []);
 
   const loadData = useCallback(async (manual = false, background = false) => {
+    if (optionsRequestInFlight.current) return;
+    optionsRequestInFlight.current = true;
     if (manual) setRefreshing(true);
     else if (!background) setLoading(true);
     setError('');
@@ -843,6 +1028,19 @@ export default function Home() {
       if (!response.ok)
         throw new Error(payload.error || 'دریافت داده ناموفق بود');
 
+      const selectedSymbol = selectedUnderlyingRef.current;
+      const selectedSymbolIsMissing =
+        selectedSymbol !== '' &&
+        !payload.data.some((row) => row.underlying === selectedSymbol);
+      if (background && selectedSymbolIsMissing) {
+        setWarnings([
+          ...(payload.meta.warnings ?? []),
+          `داده ${selectedSymbol} در این نوبت ناقص بود؛ آخرین داده سالم حفظ شد.`,
+        ]);
+        return;
+      }
+
+      hasOptionsData.current = true;
       setRows(payload.data);
       setUpdatedAt(payload.meta.fetchedAt);
       setWarnings(payload.meta.warnings ?? []);
@@ -852,6 +1050,7 @@ export default function Home() {
         )
           ? currentUnderlying
           : findDefaultUnderlying(payload.data);
+        selectedUnderlyingRef.current = nextUnderlying;
         setSelectedMaturity((currentMaturity) => {
           const valid = payload.data.some(
             (row) =>
@@ -865,12 +1064,15 @@ export default function Home() {
         return nextUnderlying;
       });
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : 'ارتباط با منبع داده برقرار نشد',
-      );
+      if (!background || !hasOptionsData.current) {
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : 'ارتباط با منبع داده برقرار نشد',
+        );
+      }
     } finally {
+      optionsRequestInFlight.current = false;
       if (!background) setLoading(false);
       setRefreshing(false);
     }
@@ -883,7 +1085,7 @@ export default function Home() {
     void loadData();
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') void loadData(false, true);
-    }, 30_000);
+    }, LIVE_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(interval);
   }, [loadData]);
 
@@ -911,7 +1113,8 @@ export default function Home() {
   const underlyingInsCode = selectedRows[0]?.underlyingInsCode ?? '';
 
   const loadUnderlyingQuote = useCallback(async () => {
-    if (!underlyingInsCode) return;
+    if (!underlyingInsCode || quoteRequestInFlight.current) return;
+    quoteRequestInFlight.current = true;
     try {
       const response = await fetch(
         `/api/underlying-quote?insCode=${underlyingInsCode}`,
@@ -932,6 +1135,8 @@ export default function Home() {
           ? reason.message
           : 'قیمت دارایی پایه در دسترس نیست.',
       );
+    } finally {
+      quoteRequestInFlight.current = false;
     }
   }, [underlyingInsCode]);
 
@@ -944,7 +1149,7 @@ export default function Home() {
     void loadUnderlyingQuote();
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') void loadUnderlyingQuote();
-    }, 15_000);
+    }, LIVE_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(interval);
   }, [loadUnderlyingQuote, underlyingInsCode, view]);
 
@@ -988,6 +1193,7 @@ export default function Home() {
   );
 
   function chooseUnderlying(symbol: string) {
+    selectedUnderlyingRef.current = symbol;
     setSelectedUnderlying(symbol);
     setSelectedMaturity(firstMaturity(rows, symbol));
   }
@@ -1069,7 +1275,7 @@ export default function Home() {
             </button>
             <button
               type="button"
-              className={`nav-item ${['strategies', 'covered-call', 'bull-call-spread', 'conversion'].includes(view) ? 'nav-item-active' : 'text-muted-foreground'}`}
+              className={`nav-item ${['strategies', 'covered-call', 'bull-call-spread', 'bear-call-spread', 'conversion', 'long-straddle'].includes(view) ? 'nav-item-active' : 'text-muted-foreground'}`}
               onClick={() => setView('strategies')}
             >
               <Puzzle className="size-4" /> استراتژی
@@ -1423,7 +1629,9 @@ export default function Home() {
         <StrategiesView
           onOpenCoveredCall={() => setView('covered-call')}
           onOpenBullCallSpread={() => setView('bull-call-spread')}
+          onOpenBearCallSpread={() => setView('bear-call-spread')}
           onOpenConversion={() => setView('conversion')}
+          onOpenLongStraddle={() => setView('long-straddle')}
         />
       ) : view === 'covered-call' ? (
         <CoveredCallView
@@ -1455,6 +1663,22 @@ export default function Home() {
           activeBook={activeBook}
           bookError={bookError}
         />
+      ) : view === 'bear-call-spread' ? (
+        <BullCallSpreadView
+          direction="bear"
+          rows={rows}
+          selectedUnderlying={selectedUnderlying}
+          selectedMaturity={selectedMaturity}
+          underlyings={underlyings}
+          onUnderlyingChange={chooseUnderlying}
+          onMaturityChange={setSelectedMaturity}
+          onBack={() => setView('strategies')}
+          loading={loading}
+          error={error}
+          onRetry={() => void loadData(true)}
+          activeBook={activeBook}
+          bookError={bookError}
+        />
       ) : view === 'conversion' ? (
         <ConversionView
           rows={rows}
@@ -1469,6 +1693,20 @@ export default function Home() {
           onRetry={() => void loadData(true)}
           activeBook={activeBook}
           bookError={bookError}
+        />
+      ) : view === 'long-straddle' ? (
+        <LongStraddleView
+          rows={rows}
+          selectedUnderlying={selectedUnderlying}
+          selectedMaturity={selectedMaturity}
+          underlyings={underlyings}
+          onUnderlyingChange={chooseUnderlying}
+          onMaturityChange={setSelectedMaturity}
+          onBack={() => setView('strategies')}
+          loading={loading}
+          error={error}
+          onRetry={() => void loadData(true)}
+          activeBook={activeBook}
         />
       ) : (
         <AllMarkedOpportunitiesView rows={rows} loading={loading} />
@@ -1655,12 +1893,13 @@ async function recalculateMarkedOpportunity(
   if (!primary) return item;
 
   const activeBook = underlyingBooks[item.underlying];
-  const spot = activeBook?.last || primary.underlyingLast || 0;
+  if (!activeBook) return item;
+  const spot = activeBook.last || primary.underlyingLast || 0;
   const underlying: UnderlyingExecution = {
-    ask: activeBook ? activeBook.ask : primary.underlyingLast || 0,
-    askVolume: activeBook?.askVolume ?? 0,
+    ask: activeBook.ask,
+    askVolume: activeBook.askVolume,
     spot,
-    isEtf: activeBook?.isEtf ?? false,
+    isEtf: activeBook.isEtf,
     hasExistingPosition:
       (item.strategy === 'covered-call' || item.strategy === 'conversion') &&
       item.hasExistingUnderlying === true,
@@ -1682,7 +1921,7 @@ async function recalculateMarkedOpportunity(
   const analysis = analyses.find((candidate) =>
     item.strategy === 'covered-call'
       ? candidate.optionId === primary.id
-      : item.strategy === 'conversion'
+      : item.strategy === 'conversion' || item.strategy === 'long-straddle'
         ? candidate.callOptionId === primary.id &&
           candidate.putOptionId === secondary?.id
         : candidate.longOptionId === primary.id &&
@@ -1705,6 +1944,25 @@ async function recalculateMarkedOpportunity(
     };
   }
 
+  if (item.strategy === 'long-straddle') {
+    return {
+      ...base,
+      secondaryTicker: secondary?.ticker,
+      secondaryStrike: secondary?.strikePrice,
+      activeTrading: analysis.activeTrading,
+      executableVolume: analysis.executableVolume,
+      breakEven: financialNumber(analysis.upperBreakEven),
+      lowerBreakEven: financialNumber(analysis.lowerBreakEven),
+      upperBreakEven: financialNumber(analysis.upperBreakEven),
+      totalPremium: financialNumber(analysis.totalPremium),
+      maxLoss: financialNumber(analysis.maxLoss),
+      maxReturnPercent: Number.NaN,
+      ytmPercent: Number.NaN,
+      hedgePercent: Number.NaN,
+      distanceToMaxProfitPercent: Number.NaN,
+    };
+  }
+
   return {
     ...base,
     secondaryTicker: secondary?.ticker,
@@ -1718,12 +1976,16 @@ async function recalculateMarkedOpportunity(
     distanceToMaxProfitPercent: financialNumber(
       analysis.distanceToMaxProfitPercent,
     ),
-    maxLoss: item.strategy === 'bull-call-spread'
-      ? financialNumber(analysis.maxLoss)
-      : item.maxLoss,
-    riskReward: item.strategy === 'bull-call-spread'
-      ? financialNumber(analysis.riskReward)
-      : item.riskReward,
+    maxLoss:
+      item.strategy === 'bull-call-spread' ||
+      item.strategy === 'bear-call-spread'
+        ? financialNumber(analysis.maxLoss)
+        : item.maxLoss,
+    riskReward:
+      item.strategy === 'bull-call-spread' ||
+      item.strategy === 'bear-call-spread'
+        ? financialNumber(analysis.riskReward)
+        : item.riskReward,
   };
 }
 
@@ -1766,8 +2028,11 @@ function AllMarkedOpportunitiesView({
   useEffect(() => {
     if (underlyingTargets.length === 0) return;
     let cancelled = false;
+    let refreshInFlight = false;
     const targets = underlyingTargets;
     const refreshBooks = async () => {
+      if (refreshInFlight) return;
+      refreshInFlight = true;
       const results = await Promise.allSettled(
         targets.map(async ([symbol, insCode]) => {
           const response = await fetch(
@@ -1782,6 +2047,7 @@ function AllMarkedOpportunitiesView({
           return [symbol, { ...payload, insCode }] as const;
         }),
       );
+      refreshInFlight = false;
       if (cancelled) return;
       setUnderlyingBooks((current) => {
         const next = { ...current };
@@ -1795,7 +2061,7 @@ function AllMarkedOpportunitiesView({
     void refreshBooks();
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refreshBooks();
-    }, 15_000);
+    }, LIVE_REFRESH_INTERVAL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
@@ -1807,7 +2073,11 @@ function AllMarkedOpportunitiesView({
     void Promise.all(
       savedOpportunities.map(async (item) => {
         try {
-          return await recalculateMarkedOpportunity(item, rows, underlyingBooks);
+          return await recalculateMarkedOpportunity(
+            item,
+            rows,
+            underlyingBooks,
+          );
         } catch {
           return item;
         }
@@ -1833,8 +2103,14 @@ function AllMarkedOpportunitiesView({
   const spreadCount = opportunities.filter(
     (item) => item.strategy === 'bull-call-spread',
   ).length;
+  const bearSpreadCount = opportunities.filter(
+    (item) => item.strategy === 'bear-call-spread',
+  ).length;
   const conversionCount = opportunities.filter(
     (item) => item.strategy === 'conversion',
+  ).length;
+  const straddleCount = opportunities.filter(
+    (item) => item.strategy === 'long-straddle',
   ).length;
 
   return (
@@ -1864,7 +2140,13 @@ function AllMarkedOpportunitiesView({
             <strong>{number.format(spreadCount)}</strong> Bull Call Spread
           </span>
           <span>
+            <strong>{number.format(bearSpreadCount)}</strong> Bear Call Spread
+          </span>
+          <span>
             <strong>{number.format(conversionCount)}</strong> Conversion
+          </span>
+          <span>
+            <strong>{number.format(straddleCount)}</strong> Long Straddle
           </span>
         </div>
         <Button
@@ -1933,7 +2215,11 @@ function AllMarkedOpportunitiesView({
                           ? 'bg-emerald-100 text-emerald-800'
                           : item.strategy === 'bull-call-spread'
                             ? 'bg-blue-100 text-blue-800'
-                            : 'bg-violet-100 text-violet-800'
+                            : item.strategy === 'bear-call-spread'
+                              ? 'bg-rose-100 text-rose-800'
+                              : item.strategy === 'conversion'
+                                ? 'bg-violet-100 text-violet-800'
+                                : 'bg-rose-100 text-rose-800'
                       }
                     >
                       {item.strategyLabel}
@@ -1971,7 +2257,7 @@ function AllMarkedOpportunitiesView({
                       ` ← ${formatNumber(item.secondaryStrike)}`}
                   </TableCell>
                   <TableCell className="font-black text-emerald-700">
-                    {formatPercent(item.ytmPercent)}
+                    {formatYtm(item.ytmPercent)}
                   </TableCell>
                   <TableCell className="font-black">
                     {formatPercent(item.maxReturnPercent)}
@@ -2020,11 +2306,15 @@ function AllMarkedOpportunitiesView({
 function StrategiesView({
   onOpenCoveredCall,
   onOpenBullCallSpread,
+  onOpenBearCallSpread,
   onOpenConversion,
+  onOpenLongStraddle,
 }: {
   onOpenCoveredCall: () => void;
   onOpenBullCallSpread: () => void;
+  onOpenBearCallSpread: () => void;
   onOpenConversion: () => void;
+  onOpenLongStraddle: () => void;
 }) {
   return (
     <section className="mx-auto max-w-[1680px] px-4 py-7 sm:px-6 sm:py-10">
@@ -2097,6 +2387,32 @@ function StrategiesView({
         <button
           type="button"
           className="strategy-card"
+          onClick={onOpenBearCallSpread}
+        >
+          <div className="strategy-icon strategy-icon-rose">
+            <TrendingDown className="size-6" />
+          </div>
+          <div className="flex-1 text-right">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-lg font-black">Bear Call Spread</h3>
+              <Badge className="bg-rose-100 text-rose-800">فعال</Badge>
+            </div>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              فروش کال با اعمال پایین‌تر و خرید کال با اعمال بالاتر؛ مناسب دیدگاه
+              خنثی تا نزولی با سود و زیان محدود.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2 text-[10px] text-slate-500">
+              <span className="strategy-tag">اعتبار خالص</span>
+              <span className="strategy-tag">R/R</span>
+              <span className="strategy-tag">ریسک محدود</span>
+            </div>
+          </div>
+          <ArrowLeft className="size-5 text-rose-700" />
+        </button>
+
+        <button
+          type="button"
+          className="strategy-card"
           onClick={onOpenConversion}
         >
           <div className="strategy-icon strategy-icon-violet">
@@ -2118,6 +2434,32 @@ function StrategiesView({
             </div>
           </div>
           <ArrowLeft className="size-5 text-violet-700" />
+        </button>
+
+        <button
+          type="button"
+          className="strategy-card"
+          onClick={onOpenLongStraddle}
+        >
+          <div className="strategy-icon strategy-icon-rose">
+            <ArrowUpDown className="size-6" />
+          </div>
+          <div className="flex-1 text-right">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-lg font-black">Long Straddle</h3>
+              <Badge className="bg-rose-100 text-rose-800">فعال</Badge>
+            </div>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              خرید هم‌زمان Call و Put با قیمت اعمال و سررسید یکسان؛ مناسب انتظار
+              نوسان شدید در هر جهت با زیان محدود به هزینه ورود.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2 text-[10px] text-slate-500">
+              <span className="strategy-tag">دو نقطه سر‌به‌سر</span>
+              <span className="strategy-tag">زیان محدود</span>
+              <span className="strategy-tag">سود صعودی نامحدود</span>
+            </div>
+          </div>
+          <ArrowLeft className="size-5 text-rose-700" />
         </button>
       </div>
     </section>
@@ -2152,7 +2494,9 @@ function CoveredCallView({
   bookError: string;
 }) {
   const [minimumYtm, setMinimumYtm] = useState('40');
-  const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(null);
+  const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(
+    null,
+  );
   const [showBlackScholes, setShowBlackScholes] = useState(false);
   const [volatility, setVolatility] = useState('');
   const [riskFreeRate, setRiskFreeRate] = useState('');
@@ -2170,8 +2514,12 @@ function CoveredCallView({
   const activeMaturity = maturities.find(
     (item) => item.key === selectedMaturity,
   );
-  const purchaseAsk = activeBook?.ask ?? 0;
-  const underlyingLast = activeBook?.last ?? selectedRows[0]?.underlyingLast ?? 0;
+  const underlyingLast =
+    activeBook?.last ?? selectedRows[0]?.underlyingLast ?? 0;
+  const purchaseAsk =
+    activeBook && activeBook.ask > 0 ? activeBook.ask : underlyingLast;
+  const purchaseAskVolume =
+    activeBook && activeBook.ask > 0 ? activeBook.askVolume : 0;
   const calculationUnderlyingPrice = hasExistingUnderlying
     ? underlyingLast
     : purchaseAsk;
@@ -2186,12 +2534,13 @@ function CoveredCallView({
     Number.isFinite(riskFreeRateValue) &&
     Number.isFinite(dividendYieldValue);
   const financialRequest = useMemo(() => {
-    if (!selectedMaturity || selectedRows.length === 0) return null;
+    if (!activeBook || !selectedMaturity || selectedRows.length === 0)
+      return null;
     const underlying: UnderlyingExecution = {
       ask: purchaseAsk,
-      askVolume: activeBook?.askVolume ?? 0,
+      askVolume: purchaseAskVolume,
       spot: underlyingLast,
-      isEtf: activeBook?.isEtf ?? false,
+      isEtf: activeBook.isEtf,
       hasExistingPosition: hasExistingUnderlying,
     };
     const pricing: PricingAssumptions | undefined = hasBlackScholesInputs
@@ -2214,6 +2563,7 @@ function CoveredCallView({
     hasBlackScholesInputs,
     hasExistingUnderlying,
     purchaseAsk,
+    purchaseAskVolume,
     riskFreeRateValue,
     selectedMaturity,
     selectedRows,
@@ -2226,10 +2576,14 @@ function CoveredCallView({
     error: financialError,
   } = useFinancialAnalysis(financialRequest);
   const strategyData = useMemo<CoveredCallItem[]>(() => {
-    const optionsById = new Map(selectedRows.map((option) => [option.id, option]));
+    const optionsById = new Map(
+      selectedRows.map((option) => [option.id, option]),
+    );
     return financialItems
       .flatMap((analysis) => {
-        const option = analysis.optionId ? optionsById.get(analysis.optionId) : undefined;
+        const option = analysis.optionId
+          ? optionsById.get(analysis.optionId)
+          : undefined;
         if (!option) return [];
         const breakEven = financialNumber(analysis.breakEven);
         const maxReturnPercent = financialNumber(analysis.maxReturnPercent);
@@ -2238,58 +2592,62 @@ function CoveredCallView({
         const distanceToMaxProfitPercent = financialNumber(
           analysis.distanceToMaxProfitPercent,
         );
-        return [{
-          id: option.id,
-          activeTrading: analysis.activeTrading,
-          inactiveReasons: analysis.inactiveReasons,
-          lastPrice: option.lastPrice,
-          ticker: option.ticker,
-          moneyness: getCallMoneyness(
-            activeBook?.last || option.underlyingLast,
-            option.strikePrice,
-          ),
-          strikePrice: option.strikePrice,
-          openInterest: option.openInterest,
-          bid: option.bid,
-          bidVolume: option.bidVolume,
-          breakEven,
-          maxReturnPercent,
-          ytmPercent,
-          hedgePercent,
-          distanceToMaxProfitPercent,
-          blackScholesPrice: financialNumber(analysis.blackScholesPrice),
-          showChart: () =>
-            setChartConfig({
-              kind: 'covered-call',
-              title: `Covered Call · ${normalizePersian(option.ticker)}`,
-              subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${option.maturityJalali || option.maturity}`,
-              spotPrice: calculationUnderlyingPrice,
-              breakEven,
-              strike: option.strikePrice,
-            }),
-          marked: markedIds.has(option.id),
-          toggleMarked: () =>
-            toggleMarked(option.id, {
-              id: option.id,
-              strategy: 'covered-call',
-              strategyLabel: 'Covered Call',
-              underlying: selectedUnderlying,
-              maturity: option.maturityJalali || option.maturity,
-              maturityGregorian: option.maturity,
-              daysToMaturity: option.daysToMaturity,
-              primaryTicker: option.ticker,
-              primaryStrike: option.strikePrice,
-              activeTrading: analysis.activeTrading,
-              executableVolume: analysis.executableVolume,
-              breakEven,
-              maxReturnPercent,
-              ytmPercent,
-              hedgePercent,
-              distanceToMaxProfitPercent,
-              hasExistingUnderlying,
-              capturedAt: new Date().toISOString(),
-            }),
-        }];
+        return [
+          {
+            id: option.id,
+            activeTrading: analysis.activeTrading,
+            inactiveReasons: analysis.inactiveReasons,
+            lastPrice: option.lastPrice,
+            ticker: option.ticker,
+            moneyness: getCallMoneyness(
+              activeBook?.last || option.underlyingLast,
+              option.strikePrice,
+            ),
+            strikePrice: option.strikePrice,
+            openInterest: option.openInterest,
+            bid: option.bid,
+            bidVolume: option.bidVolume,
+            breakEven,
+            maxReturnPercent,
+            ytmPercent,
+            hedgePercent,
+            distanceToMaxProfitPercent,
+            blackScholesPrice: financialNumber(analysis.blackScholesPrice),
+            showChart: () =>
+              setChartConfig({
+                kind: 'covered-call',
+                title: `Covered Call · ${normalizePersian(option.ticker)}`,
+                subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${option.maturityJalali || option.maturity}`,
+                spotPrice: calculationUnderlyingPrice,
+                capitalRequired: breakEven,
+                daysToMaturity: option.daysToMaturity,
+                breakEven,
+                strike: option.strikePrice,
+              }),
+            marked: markedIds.has(option.id),
+            toggleMarked: () =>
+              toggleMarked(option.id, {
+                id: option.id,
+                strategy: 'covered-call',
+                strategyLabel: 'Covered Call',
+                underlying: selectedUnderlying,
+                maturity: option.maturityJalali || option.maturity,
+                maturityGregorian: option.maturity,
+                daysToMaturity: option.daysToMaturity,
+                primaryTicker: option.ticker,
+                primaryStrike: option.strikePrice,
+                activeTrading: analysis.activeTrading,
+                executableVolume: analysis.executableVolume,
+                breakEven,
+                maxReturnPercent,
+                ytmPercent,
+                hedgePercent,
+                distanceToMaxProfitPercent,
+                hasExistingUnderlying,
+                capturedAt: new Date().toISOString(),
+              }),
+          },
+        ];
       })
       .sort(
         (a, b) =>
@@ -2393,7 +2751,8 @@ function CoveredCallView({
         <span>
           <strong>دارایی پایه را از قبل دارم</strong>
           <small>
-            بدون نیاز به Ask دارایی پایه؛ ارزش روز و بدون کارمزد خرید مجدد محاسبه شود
+            بدون نیاز به Ask دارایی پایه؛ ارزش روز و بدون کارمزد خرید مجدد
+            محاسبه شود
           </small>
         </span>
       </button>
@@ -2700,14 +3059,14 @@ function CoveredCallView({
             {hasExistingUnderlying
               ? 'دارایی پایه موجود فرض می‌شود؛ ارزش روز آن با آخرین معامله و بدون کارمزد خرید مجدد در محاسبات می‌آید. '
               : 'خرید دارایی پایه با Ask محاسبه می‌شود. '}
-            فروش کال با Bid محاسبه می‌شود. کارمزد فروش آپشن، اعمال و مالیات تسویه سهام در بازده خالص لحاظ
-            شده‌اند؛ ETF از مالیات تسویه معاف است. YTM بازده مرکب سالانه است و
-            ردیف خاکستری سفارش معتبر دوطرفه ندارد. علامت هر دو ستون فاصله یکسان
-            است: مثبت یعنی دارایی پایه باید به همان درصد رشد کند تا به نقطه
-            برسد؛ منفی یعنی آن نقطه به همان درصد پایین‌تر از قیمت فعلی است؛ صفر
-            یعنی قیمت فعلی تقریباً روی نقطه قرار دارد. فاصله تا سود حداکثر بر
-            مبنای قیمت اعمال است. ارزش بلک–شولز با آخرین معامله دارایی پایه
-            محاسبه می‌شود.
+            فروش کال با Bid محاسبه می‌شود. کارمزد فروش آپشن، اعمال و مالیات تسویه
+            سهام در بازده خالص لحاظ شده‌اند؛ ETF از مالیات تسویه معاف است. YTM
+            بازده مرکب سالانه است و ردیف خاکستری سفارش معتبر دوطرفه ندارد. علامت
+            هر دو ستون فاصله یکسان است: مثبت یعنی دارایی پایه باید به همان درصد
+            رشد کند تا به نقطه برسد؛ منفی یعنی آن نقطه به همان درصد پایین‌تر از
+            قیمت فعلی است؛ صفر یعنی قیمت فعلی تقریباً روی نقطه قرار دارد. فاصله
+            تا سود حداکثر بر مبنای قیمت اعمال است. ارزش بلک–شولز با آخرین معامله
+            دارایی پایه محاسبه می‌شود.
             {activeBook && (
               <span className="whitespace-nowrap">
                 نوع دارایی: <strong>{activeBook.assetType}</strong>
@@ -2726,6 +3085,7 @@ function CoveredCallView({
 }
 
 function BullCallSpreadView({
+  direction = 'bull',
   rows,
   selectedUnderlying,
   selectedMaturity,
@@ -2739,6 +3099,7 @@ function BullCallSpreadView({
   activeBook,
   bookError,
 }: {
+  direction?: 'bull' | 'bear';
   rows: OptionRow[];
   selectedUnderlying: string;
   selectedMaturity: string;
@@ -2752,14 +3113,24 @@ function BullCallSpreadView({
   activeBook: UnderlyingOrderBook | null;
   bookError: string;
 }) {
+  const isBear = direction === 'bear';
+  const strategyKey: 'bear-call-spread' | 'bull-call-spread' = isBear
+    ? 'bear-call-spread'
+    : 'bull-call-spread';
+  const strategyLabel = isBear ? 'Bear Call Spread' : 'Bull Call Spread';
   const [minimumYtm, setMinimumYtm] = useState('');
-  const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(null);
+  const [chartCombinationId, setChartCombinationId] = useState<string | null>(
+    null,
+  );
   const [minimumRiskReward, setMinimumRiskReward] = useState('');
+  const [onlyActiveLegs, setOnlyActiveLegs] = useState(false);
   const [showBlackScholes, setShowBlackScholes] = useState(false);
   const [volatility, setVolatility] = useState('');
   const [riskFreeRate, setRiskFreeRate] = useState('');
   const [dividendYield, setDividendYield] = useState('0');
-  const { markedIds, toggleMarked } = usePersistedMarks(BULL_CALL_MARKS_KEY);
+  const { markedIds, toggleMarked } = usePersistedMarks(
+    isBear ? BEAR_CALL_MARKS_KEY : BULL_CALL_MARKS_KEY,
+  );
   const selectedRows = useMemo(
     () => rowsForUnderlying(rows, selectedUnderlying),
     [rows, selectedUnderlying],
@@ -2783,7 +3154,8 @@ function BullCallSpreadView({
     Number.isFinite(dividendYieldValue);
 
   const financialRequest = useMemo(() => {
-    if (!selectedMaturity || selectedRows.length === 0) return null;
+    if (!activeBook || !selectedMaturity || selectedRows.length === 0)
+      return null;
     const spot = activeBook?.last || selectedRows[0]?.underlyingLast || 0;
     const pricing: PricingAssumptions | undefined = hasBlackScholesInputs
       ? {
@@ -2793,14 +3165,14 @@ function BullCallSpreadView({
         }
       : undefined;
     return {
-      strategy: 'bull-call-spread' as const,
+      strategy: strategyKey,
       options: selectedRows,
       maturityKey: selectedMaturity,
       underlying: {
-        ask: activeBook?.ask ?? 0,
-        askVolume: activeBook?.askVolume ?? 0,
+        ask: activeBook.ask,
+        askVolume: activeBook.askVolume,
         spot,
-        isEtf: activeBook?.isEtf ?? false,
+        isEtf: activeBook.isEtf,
       },
       pricing,
     };
@@ -2811,6 +3183,7 @@ function BullCallSpreadView({
     riskFreeRateValue,
     selectedMaturity,
     selectedRows,
+    strategyKey,
     volatilityValue,
   ]);
   const {
@@ -2819,7 +3192,9 @@ function BullCallSpreadView({
     error: financialError,
   } = useFinancialAnalysis(financialRequest);
   const strategyData = useMemo<BullCallSpreadItem[]>(() => {
-    const optionsById = new Map(selectedRows.map((option) => [option.id, option]));
+    const optionsById = new Map(
+      selectedRows.map((option) => [option.id, option]),
+    );
     const spot = activeBook?.last || selectedRows[0]?.underlyingLast || 0;
     const combinations = financialItems.flatMap((analysis) => {
       const longCall = analysis.longOptionId
@@ -2840,68 +3215,90 @@ function BullCallSpreadView({
       );
       const riskReward = financialNumber(analysis.riskReward);
 
-      return [{
-        id: combinationId,
-        activeTrading: analysis.activeTrading,
-        inactiveReasons: analysis.inactiveReasons,
-        longTicker: longCall.ticker,
-        longMoneyness: getCallMoneyness(spot, longCall.strikePrice),
-        shortTicker: shortCall.ticker,
-        shortMoneyness: getCallMoneyness(spot, shortCall.strikePrice),
-        longLast: longCall.lastPrice,
-        shortLast: shortCall.lastPrice,
-        longStrike: longCall.strikePrice,
-        shortStrike: shortCall.strikePrice,
-        longOpenInterest: longCall.openInterest,
-        shortOpenInterest: shortCall.openInterest,
-        longAsk: longCall.ask,
-        longAskVolume: longCall.askVolume,
-        shortBid: shortCall.bid,
-        shortBidVolume: shortCall.bidVolume,
-        breakEven,
-        maxReturnPercent,
-        maxLoss,
-        ytmPercent,
-        hedgePercent,
-        distanceToMaxProfitPercent,
-        riskReward,
-        blackScholesPrice: financialNumber(analysis.blackScholesPrice),
-        showChart: () =>
-          setChartConfig({
-            kind: 'bull-call-spread',
-            title: `Bull Call Spread · ${normalizePersian(longCall.ticker)} / ${normalizePersian(shortCall.ticker)}`,
-            subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${longCall.maturityJalali || longCall.maturity}`,
-            spotPrice: spot,
-            breakEven,
-            longStrike: longCall.strikePrice,
-            shortStrike: shortCall.strikePrice,
-          }),
-        marked: markedIds.has(combinationId),
-        toggleMarked: () =>
-          toggleMarked(combinationId, {
-            id: combinationId,
-            strategy: 'bull-call-spread',
-            strategyLabel: 'Bull Call Spread',
-            underlying: selectedUnderlying,
-            maturity: longCall.maturityJalali || longCall.maturity,
-            maturityGregorian: longCall.maturity,
-            daysToMaturity: longCall.daysToMaturity,
-            primaryTicker: longCall.ticker,
-            secondaryTicker: shortCall.ticker,
-            primaryStrike: longCall.strikePrice,
-            secondaryStrike: shortCall.strikePrice,
-            activeTrading: analysis.activeTrading,
-            executableVolume: analysis.executableVolume,
-            breakEven,
-            maxReturnPercent,
-            ytmPercent,
-            hedgePercent,
-            distanceToMaxProfitPercent,
-            maxLoss,
-            riskReward,
-            capturedAt: new Date().toISOString(),
-          }),
-      }];
+      return [
+        {
+          id: combinationId,
+          activeTrading: analysis.activeTrading,
+          inactiveReasons: analysis.inactiveReasons,
+          longTicker: longCall.ticker,
+          longMoneyness: getCallMoneyness(spot, longCall.strikePrice),
+          shortTicker: shortCall.ticker,
+          shortMoneyness: getCallMoneyness(spot, shortCall.strikePrice),
+          longLast: longCall.lastPrice,
+          shortLast: shortCall.lastPrice,
+          longStrike: longCall.strikePrice,
+          shortStrike: shortCall.strikePrice,
+          longOpenInterest: longCall.openInterest,
+          shortOpenInterest: shortCall.openInterest,
+          longAsk: longCall.ask,
+          longAskVolume: longCall.askVolume,
+          shortBid: shortCall.bid,
+          shortBidVolume: shortCall.bidVolume,
+          breakEven,
+          maxReturnPercent,
+          maxLoss,
+          ytmPercent,
+          hedgePercent,
+          distanceToMaxProfitPercent,
+          riskReward,
+          blackScholesPrice: financialNumber(analysis.blackScholesPrice),
+          chartConfig: isBear
+            ? {
+                kind: 'bear-call-spread' as const,
+                title: `${strategyLabel} · ${normalizePersian(longCall.ticker)} / ${normalizePersian(shortCall.ticker)}`,
+                subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${longCall.maturityJalali || longCall.maturity}`,
+                spotPrice: spot,
+                capitalRequired: maxLoss,
+                daysToMaturity: longCall.daysToMaturity,
+                breakEven,
+                longStrike: longCall.strikePrice,
+                shortStrike: shortCall.strikePrice,
+                longOptionPrice: longCall.ask,
+                shortOptionPrice: shortCall.bid,
+                netCredit: financialNumber(analysis.profit),
+                maxLoss,
+              }
+            : {
+                kind: 'bull-call-spread' as const,
+                title: `${strategyLabel} · ${normalizePersian(longCall.ticker)} / ${normalizePersian(shortCall.ticker)}`,
+                subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${longCall.maturityJalali || longCall.maturity}`,
+                spotPrice: spot,
+                capitalRequired: maxLoss,
+                daysToMaturity: longCall.daysToMaturity,
+                breakEven,
+                longStrike: longCall.strikePrice,
+                shortStrike: shortCall.strikePrice,
+                longOptionPrice: longCall.ask,
+                shortOptionPrice: shortCall.bid,
+              },
+          showChart: () => setChartCombinationId(combinationId),
+          marked: markedIds.has(combinationId),
+          toggleMarked: () =>
+            toggleMarked(combinationId, {
+              id: combinationId,
+              strategy: strategyKey,
+              strategyLabel,
+              underlying: selectedUnderlying,
+              maturity: longCall.maturityJalali || longCall.maturity,
+              maturityGregorian: longCall.maturity,
+              daysToMaturity: longCall.daysToMaturity,
+              primaryTicker: longCall.ticker,
+              secondaryTicker: shortCall.ticker,
+              primaryStrike: longCall.strikePrice,
+              secondaryStrike: shortCall.strikePrice,
+              activeTrading: analysis.activeTrading,
+              executableVolume: analysis.executableVolume,
+              breakEven,
+              maxReturnPercent,
+              ytmPercent,
+              hedgePercent,
+              distanceToMaxProfitPercent,
+              maxLoss,
+              riskReward,
+              capturedAt: new Date().toISOString(),
+            }),
+        },
+      ];
     });
     return combinations.sort(
       (a, b) =>
@@ -2911,9 +3308,12 @@ function BullCallSpreadView({
   }, [
     activeBook,
     financialItems,
+    isBear,
     markedIds,
     selectedRows,
     selectedUnderlying,
+    strategyKey,
+    strategyLabel,
     toggleMarked,
   ]);
 
@@ -2928,12 +3328,13 @@ function BullCallSpreadView({
       strategyData.filter(
         (item) =>
           !item.marked &&
+          (!onlyActiveLegs || item.activeTrading) &&
           (!Number.isFinite(minimumYtmValue) ||
             item.ytmPercent >= minimumYtmValue) &&
           (!Number.isFinite(minimumRiskRewardValue) ||
             item.riskReward >= minimumRiskRewardValue),
       ),
-    [minimumRiskRewardValue, minimumYtmValue, strategyData],
+    [minimumRiskRewardValue, minimumYtmValue, onlyActiveLegs, strategyData],
   );
   const table = useTable({
     features: coveredCallFeatures,
@@ -2946,36 +3347,58 @@ function BullCallSpreadView({
     data: markedStrategyData,
   });
   const activeCount = strategyData.filter((item) => item.activeTrading).length;
+  const chartConfig = chartCombinationId
+    ? (strategyData.find((item) => item.id === chartCombinationId)
+        ?.chartConfig ?? null)
+    : null;
 
   return (
     <section className="mx-auto max-w-[1680px] px-4 py-5 sm:px-6 sm:py-7">
       {chartConfig && (
         <StrategyPayoffChart
           config={chartConfig}
-          onClose={() => setChartConfig(null)}
+          onClose={() => setChartCombinationId(null)}
         />
       )}
       <button
         type="button"
-        className="mb-4 inline-flex items-center gap-1 text-xs font-bold text-muted-foreground hover:text-blue-700"
+        className={`mb-4 inline-flex items-center gap-1 text-xs font-bold text-muted-foreground ${isBear ? 'hover:text-rose-700' : 'hover:text-blue-700'}`}
         onClick={onBack}
       >
         بازگشت به استراتژی‌ها <ArrowLeft className="size-3.5 rotate-180" />
       </button>
 
-      <div className="strategy-hero bull-call-hero">
-        <div className="strategy-icon strategy-icon-blue">
-          <TrendingUp className="size-6" />
+      <div
+        className={`strategy-hero ${isBear ? 'long-straddle-hero' : 'bull-call-hero'}`}
+      >
+        <div
+          className={`strategy-icon ${isBear ? 'strategy-icon-rose' : 'strategy-icon-blue'}`}
+        >
+          {isBear ? (
+            <TrendingDown className="size-6" />
+          ) : (
+            <TrendingUp className="size-6" />
+          )}
         </div>
         <div className="flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-2xl font-black tracking-tight">
-              Bull Call Spread
+              {strategyLabel}
             </h2>
-            <Badge className="bg-blue-100 text-blue-800">اسپرد صعودی کال</Badge>
+            <Badge
+              className={
+                isBear
+                  ? 'bg-rose-100 text-rose-800'
+                  : 'bg-blue-100 text-blue-800'
+              }
+            >
+              {isBear ? 'اسپرد نزولی کال' : 'اسپرد صعودی کال'}
+            </Badge>
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            خرید کال نزدیک‌تر و فروش کال دورتر در تمام ترکیب‌های همان سررسید
+            {isBear
+              ? 'فروش کال با اعمال پایین‌تر و خرید کال با اعمال بالاتر در تمام ترکیب‌های همان سررسید'
+              : 'خرید کال نزدیک‌تر و فروش کال دورتر در تمام ترکیب‌های همان سررسید'}
           </p>
         </div>
         <div className="text-left tabular-nums" dir="ltr">
@@ -2991,7 +3414,7 @@ function BullCallSpreadView({
         </div>
       </div>
 
-      <div className="mt-4 grid gap-3 xl:grid-cols-[220px_1fr_140px_140px_auto] xl:items-end">
+      <div className="mt-4 grid gap-3 xl:grid-cols-[220px_minmax(260px,1fr)_140px_140px_180px_auto] xl:items-end">
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <p className="text-[11px] font-bold text-muted-foreground">
@@ -3025,7 +3448,7 @@ function BullCallSpreadView({
           <div
             className="maturity-tabs compact-maturity-tabs !p-0"
             role="tablist"
-            aria-label="سررسید Bull Call Spread"
+            aria-label={`سررسید ${strategyLabel}`}
           >
             {maturities.map((item) => (
               <button
@@ -3057,6 +3480,20 @@ function BullCallSpreadView({
           onChange={setMinimumRiskReward}
           suffix="×"
         />
+        <button
+          type="button"
+          className={`active-legs-toggle ${onlyActiveLegs ? 'active-legs-toggle-on' : ''}`}
+          aria-pressed={onlyActiveLegs}
+          onClick={() => setOnlyActiveLegs((current) => !current)}
+        >
+          <span className="active-legs-check" aria-hidden="true">
+            {onlyActiveLegs ? '✓' : ''}
+          </span>
+          <span>
+            <strong>فقط دو پای فعال</strong>
+            <small>هر دو قرارداد قابل معامله باشند</small>
+          </span>
+        </button>
         <div className="flex gap-2">
           <MiniStatCard label="اسپرد فعال" value={activeCount} tone="green" />
           <MiniStatCard
@@ -3081,7 +3518,9 @@ function BullCallSpreadView({
             <div>
               <p className="text-xs font-black">ورودی‌های بلک–شولز اسپرد</p>
               <p className="mt-0.5 text-[10px] text-muted-foreground">
-                ارزش کال خرید منهای ارزش کال فروش محاسبه می‌شود.
+                {isBear
+                  ? 'ارزش کال فروش منهای ارزش کال خرید محاسبه می‌شود.'
+                  : 'ارزش کال خرید منهای ارزش کال فروش محاسبه می‌شود.'}
               </p>
             </div>
           </div>
@@ -3126,7 +3565,7 @@ function BullCallSpreadView({
       {markedStrategyData.length > 0 && (
         <section
           className="marked-opportunities mt-4"
-          aria-label="فرصت‌های منتخب Bull Call Spread"
+          aria-label={`فرصت‌های منتخب ${strategyLabel}`}
         >
           <div className="marked-opportunities-head">
             <div>
@@ -3283,14 +3722,15 @@ function BullCallSpreadView({
         {!loading && !financialLoading && !error && !financialError && (
           <div className="strategy-formula-note">
             <CircleDollarSign className="size-4 shrink-0" />
-            کال پایین‌تر با Ask خرید و کال بالاتر با Bid فروخته می‌شود؛ اعتبار خالص
-            فروش کال مستقیماً از هزینه خرید کم شده است. حداکثر ضرر برابر بدهی
-            خالص ورود و R/R برابر حداکثر سود تقسیم بر حداکثر ضرر است. کارمزد
-            خرید و فروش آپشن، اعمال و مالیات تسویه سهام در محاسبات لحاظ شده‌اند.
-            علامت فاصله‌ها یکسان است: مثبت یعنی قیمت دارایی پایه باید رشد کند تا
-            به نقطه برسد؛ منفی یعنی نقطه هدف پایین‌تر از قیمت فعلی است؛ صفر یعنی
-            قیمت فعلی تقریباً روی آن نقطه قرار دارد. ردیف خاکستری یعنی حداقل یکی
-            از دو کال دفتر سفارش دوطرفه فعال ندارد.
+            {isBear
+              ? 'کال پایین‌تر با Bid فروخته و کال بالاتر با Ask خریداری می‌شود؛ اعتبار خالص، حداکثر سود است و حداکثر زیان از فاصله دو اعمال پس از اعتبار و هزینه‌های اعمال به دست می‌آید. '
+              : 'کال پایین‌تر با Ask خرید و کال بالاتر با Bid فروخته می‌شود؛ اعتبار خالص فروش کال مستقیماً از هزینه خرید کم شده است. حداکثر ضرر برابر بدهی خالص ورود است. '}
+            R/R برابر حداکثر سود تقسیم بر حداکثر ضرر است. کارمزد خرید و فروش
+            آپشن، اعمال و مالیات تسویه سهام در محاسبات لحاظ شده‌اند. علامت فاصله‌ها
+            یکسان است: مثبت یعنی قیمت دارایی پایه باید رشد کند تا به نقطه برسد؛
+            منفی یعنی نقطه هدف پایین‌تر از قیمت فعلی است؛ صفر یعنی قیمت فعلی
+            تقریباً روی آن نقطه قرار دارد. ردیف خاکستری یعنی حداقل یکی از دو کال
+            دفتر سفارش دوطرفه فعال ندارد.
             {activeMaturity && (
               <strong className="mr-auto whitespace-nowrap">
                 سررسید: {activeMaturity.jalali || activeMaturity.gregorian}
@@ -3331,7 +3771,9 @@ function ConversionView({
   bookError: string;
 }) {
   const [minimumYtm, setMinimumYtm] = useState('');
-  const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(null);
+  const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(
+    null,
+  );
   const [hasExistingUnderlying, setHasExistingUnderlying] = useState(false);
   const { markedIds, toggleMarked } = usePersistedMarks(CONVERSION_MARKS_KEY);
   const selectedRows = useMemo(
@@ -3345,19 +3787,24 @@ function ConversionView({
   const activeMaturity = maturities.find(
     (item) => item.key === selectedMaturity,
   );
-  const purchaseAsk = activeBook?.ask ?? 0;
-  const underlyingLast = activeBook?.last ?? selectedRows[0]?.underlyingLast ?? 0;
+  const underlyingLast =
+    activeBook?.last ?? selectedRows[0]?.underlyingLast ?? 0;
+  const purchaseAsk =
+    activeBook && activeBook.ask > 0 ? activeBook.ask : underlyingLast;
+  const purchaseAskVolume =
+    activeBook && activeBook.ask > 0 ? activeBook.askVolume : 0;
   const calculationUnderlyingPrice = hasExistingUnderlying
     ? underlyingLast
     : purchaseAsk;
 
   const financialRequest = useMemo(() => {
-    if (!selectedMaturity || selectedRows.length === 0) return null;
+    if (!activeBook || !selectedMaturity || selectedRows.length === 0)
+      return null;
     const underlying: UnderlyingExecution = {
       ask: purchaseAsk,
-      askVolume: activeBook?.askVolume ?? 0,
+      askVolume: purchaseAskVolume,
       spot: underlyingLast,
-      isEtf: activeBook?.isEtf ?? false,
+      isEtf: activeBook.isEtf,
       hasExistingPosition: hasExistingUnderlying,
     };
     return {
@@ -3366,14 +3813,24 @@ function ConversionView({
       maturityKey: selectedMaturity,
       underlying,
     };
-  }, [activeBook, hasExistingUnderlying, purchaseAsk, selectedMaturity, selectedRows, underlyingLast]);
+  }, [
+    activeBook,
+    hasExistingUnderlying,
+    purchaseAsk,
+    purchaseAskVolume,
+    selectedMaturity,
+    selectedRows,
+    underlyingLast,
+  ]);
   const {
     items: financialItems,
     loading: financialLoading,
     error: financialError,
   } = useFinancialAnalysis(financialRequest);
   const strategyData = useMemo<ConversionItem[]>(() => {
-    const optionsById = new Map(selectedRows.map((option) => [option.id, option]));
+    const optionsById = new Map(
+      selectedRows.map((option) => [option.id, option]),
+    );
     return financialItems
       .flatMap((analysis) => {
         const call = analysis.callOptionId
@@ -3389,58 +3846,62 @@ function ConversionView({
         const profit = financialNumber(analysis.profit);
         const returnPercent = financialNumber(analysis.returnPercent);
         const ytmPercent = financialNumber(analysis.ytmPercent);
-        return [{
-          id,
-          activeTrading: analysis.activeTrading,
-          inactiveReasons: analysis.inactiveReasons,
-          callTicker: call.ticker,
-          putTicker: put.ticker,
-          strikePrice: call.strikePrice,
-          underlyingAsk: calculationUnderlyingPrice,
-          callBid: call.bid,
-          callBidVolume: call.bidVolume,
-          putAsk: put.ask,
-          putAskVolume: put.askVolume,
-          netInvestment,
-          maturityProceeds,
-          profit,
-          returnPercent,
-          ytmPercent,
-          executableVolume: analysis.executableVolume,
-          showChart: () =>
-            setChartConfig({
-              kind: 'conversion',
-              title: `Conversion · ${normalizePersian(call.ticker)} / ${normalizePersian(put.ticker)}`,
-              subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${call.maturityJalali || call.maturity}`,
-              spotPrice: calculationUnderlyingPrice,
-              strike: call.strikePrice,
-              profit,
-            }),
-          marked: markedIds.has(id),
-          toggleMarked: () =>
-            toggleMarked(id, {
-              id,
-              strategy: 'conversion',
-              strategyLabel: 'Conversion',
-              underlying: selectedUnderlying,
-              maturity: call.maturityJalali || call.maturity,
-              maturityGregorian: call.maturity,
-              daysToMaturity: call.daysToMaturity,
-              primaryTicker: call.ticker,
-              secondaryTicker: put.ticker,
-              primaryStrike: call.strikePrice,
-              secondaryStrike: put.strikePrice,
-              activeTrading: analysis.activeTrading,
-              executableVolume: analysis.executableVolume,
-              breakEven: netInvestment,
-              maxReturnPercent: returnPercent,
-              ytmPercent,
-              hedgePercent: Number.NaN,
-              distanceToMaxProfitPercent: Number.NaN,
-              hasExistingUnderlying,
-              capturedAt: new Date().toISOString(),
-            }),
-        }];
+        return [
+          {
+            id,
+            activeTrading: analysis.activeTrading,
+            inactiveReasons: analysis.inactiveReasons,
+            callTicker: call.ticker,
+            putTicker: put.ticker,
+            strikePrice: call.strikePrice,
+            underlyingAsk: calculationUnderlyingPrice,
+            callBid: call.bid,
+            callBidVolume: call.bidVolume,
+            putAsk: put.ask,
+            putAskVolume: put.askVolume,
+            netInvestment,
+            maturityProceeds,
+            profit,
+            returnPercent,
+            ytmPercent,
+            executableVolume: analysis.executableVolume,
+            showChart: () =>
+              setChartConfig({
+                kind: 'conversion',
+                title: `Conversion · ${normalizePersian(call.ticker)} / ${normalizePersian(put.ticker)}`,
+                subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${call.maturityJalali || call.maturity}`,
+                spotPrice: calculationUnderlyingPrice,
+                capitalRequired: netInvestment,
+                daysToMaturity: call.daysToMaturity,
+                strike: call.strikePrice,
+                profit,
+              }),
+            marked: markedIds.has(id),
+            toggleMarked: () =>
+              toggleMarked(id, {
+                id,
+                strategy: 'conversion',
+                strategyLabel: 'Conversion',
+                underlying: selectedUnderlying,
+                maturity: call.maturityJalali || call.maturity,
+                maturityGregorian: call.maturity,
+                daysToMaturity: call.daysToMaturity,
+                primaryTicker: call.ticker,
+                secondaryTicker: put.ticker,
+                primaryStrike: call.strikePrice,
+                secondaryStrike: put.strikePrice,
+                activeTrading: analysis.activeTrading,
+                executableVolume: analysis.executableVolume,
+                breakEven: netInvestment,
+                maxReturnPercent: returnPercent,
+                ytmPercent,
+                hedgePercent: Number.NaN,
+                distanceToMaxProfitPercent: Number.NaN,
+                hasExistingUnderlying,
+                capturedAt: new Date().toISOString(),
+              }),
+          },
+        ];
       })
       .sort(
         (a, b) =>
@@ -3611,7 +4072,8 @@ function ConversionView({
         <span>
           <strong>دارایی پایه را از قبل دارم</strong>
           <small>
-            بدون نیاز به Ask دارایی پایه؛ ارزش روز و بدون کارمزد خرید مجدد محاسبه شود
+            بدون نیاز به Ask دارایی پایه؛ ارزش روز و بدون کارمزد خرید مجدد
+            محاسبه شود
           </small>
         </span>
       </button>
@@ -3725,16 +4187,407 @@ function ConversionView({
             {hasExistingUnderlying
               ? 'دارایی پایه موجود فرض می‌شود؛ ارزش روز آن با آخرین معامله و بدون کارمزد خرید مجدد محاسبه می‌شود. '
               : 'دارایی پایه با Ask خریداری می‌شود. '}
-            Put با Ask خریداری و Call با Bid فروخته می‌شود. دریافتی
-            سررسید برابر قیمت اعمال پس از هزینه اعمال و مالیات تسویه است؛
-            بنابراین بازده به مسیر قیمت دارایی پایه وابسته نیست. کارمزد خرید Put
-            و فروش Call در سرمایه‌گذاری خالص لحاظ شده است. ردیف
-            خاکستری یعنی یکی از سه جزء سفارش معتبر ندارد.
+            Put با Ask خریداری و Call با Bid فروخته می‌شود. دریافتی سررسید برابر
+            قیمت اعمال پس از هزینه اعمال و مالیات تسویه است؛ بنابراین بازده به
+            مسیر قیمت دارایی پایه وابسته نیست. کارمزد خرید Put و فروش Call در
+            سرمایه‌گذاری خالص لحاظ شده است. ردیف خاکستری یعنی یکی از سه جزء سفارش
+            معتبر ندارد.
             {activeBook && (
               <span className="whitespace-nowrap">
                 نوع دارایی: <strong>{activeBook.assetType}</strong>
               </span>
             )}
+            {activeMaturity && (
+              <strong className="mr-auto whitespace-nowrap">
+                سررسید: {activeMaturity.jalali || activeMaturity.gregorian}
+              </strong>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function LongStraddleView({
+  rows,
+  selectedUnderlying,
+  selectedMaturity,
+  underlyings,
+  onUnderlyingChange,
+  onMaturityChange,
+  onBack,
+  loading,
+  error,
+  onRetry,
+  activeBook,
+}: {
+  rows: OptionRow[];
+  selectedUnderlying: string;
+  selectedMaturity: string;
+  underlyings: [string, { market: string; openInterest: number }][];
+  onUnderlyingChange: (symbol: string) => void;
+  onMaturityChange: (maturity: string) => void;
+  onBack: () => void;
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
+  activeBook: UnderlyingOrderBook | null;
+}) {
+  const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(
+    null,
+  );
+  const { markedIds, toggleMarked } = usePersistedMarks(
+    LONG_STRADDLE_MARKS_KEY,
+  );
+  const selectedRows = useMemo(
+    () => rowsForUnderlying(rows, selectedUnderlying),
+    [rows, selectedUnderlying],
+  );
+  const maturities = useMemo(
+    () => listMaturities(selectedRows),
+    [selectedRows],
+  );
+  const activeMaturity = maturities.find(
+    (item) => item.key === selectedMaturity,
+  );
+  const spotPrice = activeBook?.last ?? selectedRows[0]?.underlyingLast ?? 0;
+  const financialRequest = useMemo(() => {
+    if (!activeBook || !selectedMaturity || selectedRows.length === 0)
+      return null;
+    return {
+      strategy: 'long-straddle' as const,
+      options: selectedRows,
+      maturityKey: selectedMaturity,
+      underlying: {
+        ask: activeBook.ask,
+        askVolume: activeBook.askVolume,
+        spot: spotPrice,
+        isEtf: activeBook.isEtf,
+      },
+    };
+  }, [activeBook, selectedMaturity, selectedRows, spotPrice]);
+  const {
+    items: financialItems,
+    loading: financialLoading,
+    error: financialError,
+  } = useFinancialAnalysis(financialRequest);
+
+  const strategyData = useMemo<LongStraddleItem[]>(() => {
+    const optionsById = new Map(
+      selectedRows.map((option) => [option.id, option]),
+    );
+    return financialItems
+      .flatMap((analysis) => {
+        const call = analysis.callOptionId
+          ? optionsById.get(analysis.callOptionId)
+          : undefined;
+        const put = analysis.putOptionId
+          ? optionsById.get(analysis.putOptionId)
+          : undefined;
+        if (!call || !put) return [];
+        const id = `${call.id}-${put.id}`;
+        const lowerBreakEven = financialNumber(analysis.lowerBreakEven);
+        const upperBreakEven = financialNumber(analysis.upperBreakEven);
+        const totalPremium = financialNumber(analysis.totalPremium);
+        const maxLoss = financialNumber(analysis.maxLoss);
+        const downsideMaxProfit = financialNumber(analysis.downsideMaxProfit);
+        return [
+          {
+            id,
+            activeTrading: analysis.activeTrading,
+            inactiveReasons: analysis.inactiveReasons,
+            callTicker: call.ticker,
+            putTicker: put.ticker,
+            strikePrice: call.strikePrice,
+            callAsk: call.ask,
+            callAskVolume: call.askVolume,
+            putAsk: put.ask,
+            putAskVolume: put.askVolume,
+            totalPremium,
+            lowerBreakEven,
+            upperBreakEven,
+            maxLoss,
+            downsideMaxProfit,
+            executableVolume: analysis.executableVolume,
+            showChart: () =>
+              setChartConfig({
+                kind: 'long-straddle',
+                title: `Long Straddle · ${normalizePersian(call.ticker)} / ${normalizePersian(put.ticker)}`,
+                subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${call.maturityJalali || call.maturity}`,
+                spotPrice,
+                capitalRequired: totalPremium,
+                daysToMaturity: call.daysToMaturity,
+                strike: call.strikePrice,
+                lowerBreakEven,
+                upperBreakEven,
+                totalPremium,
+              }),
+            marked: markedIds.has(id),
+            toggleMarked: () =>
+              toggleMarked(id, {
+                id,
+                strategy: 'long-straddle',
+                strategyLabel: 'Long Straddle',
+                underlying: selectedUnderlying,
+                maturity: call.maturityJalali || call.maturity,
+                maturityGregorian: call.maturity,
+                daysToMaturity: call.daysToMaturity,
+                primaryTicker: call.ticker,
+                secondaryTicker: put.ticker,
+                primaryStrike: call.strikePrice,
+                secondaryStrike: put.strikePrice,
+                activeTrading: analysis.activeTrading,
+                executableVolume: analysis.executableVolume,
+                breakEven: upperBreakEven,
+                lowerBreakEven,
+                upperBreakEven,
+                totalPremium,
+                maxLoss,
+                maxReturnPercent: Number.NaN,
+                ytmPercent: Number.NaN,
+                hedgePercent: Number.NaN,
+                distanceToMaxProfitPercent: Number.NaN,
+                capturedAt: new Date().toISOString(),
+              }),
+          },
+        ];
+      })
+      .sort(
+        (a, b) =>
+          Number(b.activeTrading) - Number(a.activeTrading) ||
+          Math.abs(a.strikePrice - spotPrice) -
+            Math.abs(b.strikePrice - spotPrice),
+      );
+  }, [
+    financialItems,
+    markedIds,
+    selectedRows,
+    selectedUnderlying,
+    spotPrice,
+    toggleMarked,
+  ]);
+
+  const markedStrategyData = useMemo(
+    () => strategyData.filter((item) => item.marked),
+    [strategyData],
+  );
+  const regularStrategyData = useMemo(
+    () => strategyData.filter((item) => !item.marked),
+    [strategyData],
+  );
+  const table = useTable({
+    features: coveredCallFeatures,
+    columns: longStraddleColumns,
+    data: regularStrategyData,
+  });
+  const markedTable = useTable({
+    features: coveredCallFeatures,
+    columns: longStraddleColumns,
+    data: markedStrategyData,
+  });
+  const activeCount = strategyData.filter((item) => item.activeTrading).length;
+
+  const renderTable = (
+    currentTable: typeof table,
+    scrollId: string,
+    marked = false,
+  ) => (
+    <div
+      id={scrollId}
+      className={`table-scroll ${marked ? 'max-h-[42vh]' : 'max-h-[66vh]'}`}
+    >
+      <Table className="min-w-[1900px] text-xs">
+        <TableHeader
+          className={`strategy-table-head ${marked ? 'marked-table-head' : ''}`}
+        >
+          {currentTable.getHeaderGroups().map((headerGroup) => (
+            <TableRow key={headerGroup.id} className="hover:bg-transparent">
+              {headerGroup.headers.map((header) => {
+                const sorted = header.column.getIsSorted();
+                return (
+                  <TableHead
+                    key={header.id}
+                    className={`h-11 px-2 text-center ${header.column.id === 'marked' ? 'mark-sticky-head' : ''}`}
+                  >
+                    {header.isPlaceholder ? null : (
+                      <button
+                        type="button"
+                        className="mx-auto inline-flex h-full items-center gap-1.5 font-bold hover:text-rose-700"
+                        onClick={header.column.getToggleSortingHandler()}
+                      >
+                        <currentTable.FlexRender header={header} />
+                        <ArrowUpDown
+                          className={`size-3.5 ${sorted ? 'text-rose-700' : 'opacity-25'}`}
+                        />
+                      </button>
+                    )}
+                  </TableHead>
+                );
+              })}
+            </TableRow>
+          ))}
+        </TableHeader>
+        <TableBody>
+          {currentTable.getRowModel().rows.map((row) => (
+            <TableRow
+              key={row.id}
+              className={
+                row.original.activeTrading
+                  ? marked
+                    ? 'marked-table-row'
+                    : ''
+                  : 'inactive-strategy-row'
+              }
+            >
+              {row.getAllCells().map((cell) => (
+                <TableCell
+                  key={cell.id}
+                  className={`h-12 border-x px-2 text-center tabular-nums ${marked ? 'border-amber-100' : 'border-slate-100'} ${cell.column.id === 'marked' ? 'mark-sticky-cell' : ''}`}
+                >
+                  <currentTable.FlexRender cell={cell} />
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+
+  return (
+    <section className="mx-auto max-w-[1680px] px-4 py-5 sm:px-6 sm:py-7">
+      {chartConfig && (
+        <StrategyPayoffChart
+          config={chartConfig}
+          onClose={() => setChartConfig(null)}
+        />
+      )}
+      <button
+        type="button"
+        className="mb-4 inline-flex items-center gap-1 text-xs font-bold text-muted-foreground hover:text-rose-700"
+        onClick={onBack}
+      >
+        بازگشت به استراتژی‌ها <ArrowLeft className="size-3.5 rotate-180" />
+      </button>
+      <div className="strategy-hero long-straddle-hero">
+        <div className="strategy-icon strategy-icon-rose">
+          <ArrowUpDown className="size-6" />
+        </div>
+        <div className="flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl font-black tracking-tight">
+              Long Straddle
+            </h2>
+            <Badge className="bg-rose-100 text-rose-800">لانگ استرادل</Badge>
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            خرید Call + خرید Put با قیمت اعمال و سررسید یکسان
+          </p>
+        </div>
+        <div className="text-left tabular-nums" dir="ltr">
+          <p className="text-[10px] text-muted-foreground">
+            قیمت فعلی {normalizePersian(selectedUnderlying)}
+          </p>
+          <p className="mt-1 text-2xl font-black">{formatNumber(spotPrice)}</p>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-[240px_1fr_auto] lg:items-end">
+        <div>
+          <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
+            ۱. انتخاب نماد
+          </p>
+          <NativeSelect
+            value={selectedUnderlying}
+            onChange={(event) => onUnderlyingChange(event.target.value)}
+            className="w-full"
+          >
+            {underlyings.map(([symbol, info]) => (
+              <NativeSelectOption key={symbol} value={symbol}>
+                {normalizePersian(symbol)} — {info.market}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+        <div className="min-w-0">
+          <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
+            ۲. انتخاب سررسید
+          </p>
+          <div
+            className="maturity-tabs compact-maturity-tabs !p-0"
+            role="tablist"
+            aria-label="سررسید Long Straddle"
+          >
+            {maturities.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={selectedMaturity === item.key}
+                className={`maturity-tab ${selectedMaturity === item.key ? 'maturity-tab-active' : ''}`}
+                onClick={() => onMaturityChange(item.key)}
+              >
+                <CalendarDays className="size-4" />
+                <span className="font-bold">
+                  {item.jalali || item.gregorian}
+                </span>
+                <span className="tab-days">{number.format(item.days)} روز</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <MiniStatCard label="استرادل فعال" value={activeCount} tone="green" />
+          <MiniStatCard
+            label="منتخب"
+            value={markedStrategyData.length}
+            tone="slate"
+          />
+          <MiniStatCard
+            label="کل جفت‌ها"
+            value={strategyData.length}
+            tone="slate"
+          />
+        </div>
+      </div>
+
+      {markedStrategyData.length > 0 && (
+        <section
+          className="marked-opportunities mt-4"
+          aria-label="فرصت‌های منتخب Long Straddle"
+        >
+          <div className="marked-opportunities-head">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-black text-amber-800">
+                <Star className="size-4" fill="currentColor" /> فرصت‌های منتخب
+              </div>
+            </div>
+            <Badge className="bg-amber-100 text-amber-900">
+              {number.format(markedStrategyData.length)} مورد
+            </Badge>
+          </div>
+          <TableHorizontalControls targetId="long-straddle-marked-table-scroll" />
+          {renderTable(markedTable, 'long-straddle-marked-table-scroll', true)}
+        </section>
+      )}
+
+      <div className="strategy-table-panel mt-4">
+        <TableHorizontalControls targetId="long-straddle-table-scroll" />
+        {error || financialError ? (
+          <ErrorState message={error || financialError} onRetry={onRetry} />
+        ) : loading || financialLoading ? (
+          <LoadingChain />
+        ) : (
+          renderTable(table, 'long-straddle-table-scroll')
+        )}
+        {!loading && !financialLoading && !error && !financialError && (
+          <div className="strategy-formula-note">
+            <CircleDollarSign className="size-4 shrink-0" />
+            هر دو اختیار با Ask خریداری می‌شوند. هزینه ورود شامل پریمیوم و کارمزد
+            خرید است؛ حداکثر زیان در قیمت اعمال برابر همین هزینه است. هزینه
+            اعمال در دو نقطه سر‌به‌سر لحاظ شده و سود صعودی نامحدود است. ردیف
+            خاکستری یعنی Ask یا حجم یکی از دو پایه معتبر نیست.
             {activeMaturity && (
               <strong className="mr-auto whitespace-nowrap">
                 سررسید: {activeMaturity.jalali || activeMaturity.gregorian}

@@ -2,11 +2,17 @@ import { fetchTsetmcJson } from '@/lib/tsetmc-api';
 
 type Market = { code: 1 | 2; name: 'بورس' | 'فرابورس' };
 type RawOption = Record<string, unknown>;
+type OptionSnapshot = ReturnType<typeof makeOption>;
 
 const MARKETS: Market[] = [
   { code: 1, name: 'بورس' },
   { code: 2, name: 'فرابورس' },
 ];
+const STALE_MARKET_TTL_MS = 60_000;
+const marketCache = new Map<
+  Market['code'],
+  { data: OptionSnapshot[]; fetchedAt: number }
+>();
 
 function numeric(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value ?? 0);
@@ -95,18 +101,32 @@ async function fetchMarket(market: Market) {
 
 export async function GET() {
   const results = await Promise.allSettled(MARKETS.map(fetchMarket));
-  const data = results.flatMap((result) =>
-    result.status === 'fulfilled' ? result.value : [],
-  );
-  const warnings = results.flatMap((result) =>
-    result.status === 'rejected'
-      ? [
-          result.reason instanceof Error
-            ? result.reason.message
-            : String(result.reason),
-        ]
-      : [],
-  );
+  const data: OptionSnapshot[] = [];
+  const warnings: string[] = [];
+  const now = Date.now();
+
+  results.forEach((result, index) => {
+    const market = MARKETS[index];
+    if (result.status === 'fulfilled') {
+      marketCache.set(market.code, { data: result.value, fetchedAt: now });
+      data.push(...result.value);
+      return;
+    }
+
+    const reason =
+      result.reason instanceof Error
+        ? result.reason.message
+        : String(result.reason);
+    const cached = marketCache.get(market.code);
+    if (cached && now - cached.fetchedAt <= STALE_MARKET_TTL_MS) {
+      data.push(...cached.data);
+      warnings.push(
+        `${market.name}: پاسخ لحظه‌ای دریافت نشد؛ آخرین داده سالم حفظ شد. ${reason}`,
+      );
+      return;
+    }
+    warnings.push(`${market.name}: ${reason}`);
+  });
 
   if (data.length === 0) {
     return Response.json(

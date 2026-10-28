@@ -62,11 +62,7 @@ export async function GET(request: Request) {
         proxyPath: `closing-price/${insCode}`,
         signal: controller.signal,
       }),
-      getAssetType(insCode, controller.signal).catch(() => ({
-        isEtf: false,
-        assetType: 'سهام',
-        expiresAt: 0,
-      })),
+      getAssetType(insCode, controller.signal),
     ]);
     const first = limitsPayload.bestLimits?.find(
       (item) => numeric(item.number) === 1,

@@ -17,9 +17,13 @@ from .models import (
 @dataclass(frozen=True)
 class FeeSchedule:
     stock_buy: float = 0.003712
-    etf_buy: float = 0.00232
-    option_buy: float = 0.00103
-    option_sell: float = 0.00103
+    stock_sell: float = 0.0088
+    equity_etf_buy: float = 0.00232
+    equity_etf_sell: float = 0.002375
+    option_buy_tse: float = 0.00103
+    option_sell_tse: float = 0.00103
+    option_buy_ifb: float = 0.00102
+    option_sell_ifb: float = 0.00103
     option_exercise: float = 0.0005
     stock_settlement_tax: float = 0.005
 
@@ -63,14 +67,28 @@ def finite_or_none(value: float) -> float | None:
 def annualized_return(maturity_factor: float, days_to_maturity: float) -> float:
     if days_to_maturity <= 0 or maturity_factor <= 0:
         return math.nan
-    return (maturity_factor ** (365 / days_to_maturity) - 1) * 100
+    annualized_log = math.log(maturity_factor) * (365 / days_to_maturity)
+    # Very cheap spreads near expiry can imply a mathematically enormous YTM.
+    # Returning infinity lets finite_or_none serialize it as null instead of
+    # allowing Python's exponentiation to crash the whole analysis request.
+    if annualized_log > math.log(float.fromhex("0x1.fffffffffffffp+1023")):
+        return math.inf
+    return math.expm1(annualized_log) * 100
 
 
 def asset_fees(is_etf: bool) -> tuple[float, float]:
     return (
-        FEES.etf_buy if is_etf else FEES.stock_buy,
+        FEES.equity_etf_buy if is_etf else FEES.stock_buy,
         0 if is_etf else FEES.stock_settlement_tax,
     )
+
+
+def option_buy_fee(option: OptionRow) -> float:
+    return FEES.option_buy_ifb if option.market == "فرابورس" else FEES.option_buy_tse
+
+
+def option_sell_fee(option: OptionRow) -> float:
+    return FEES.option_sell_ifb if option.market == "فرابورس" else FEES.option_sell_tse
 
 
 def normal_cdf(value: float) -> float:
@@ -162,7 +180,7 @@ def analyze_covered_call(
         if underlying_reference > 0
         else math.nan
     )
-    premium = option.bid * (1 - FEES.option_sell)
+    premium = option.bid * (1 - option_sell_fee(option))
     break_even = stock_cost - premium
     proceeds = option.strike_price * (
         1 - FEES.option_exercise - settlement_tax
@@ -218,8 +236,8 @@ def analyze_bull_call_spread(
     pricing: PricingAssumptions | None,
 ) -> AnalysisItem:
     _, settlement_tax = asset_fees(underlying.is_etf)
-    long_cost = long_call.ask * (1 + FEES.option_buy)
-    short_credit = short_call.bid * (1 - FEES.option_sell)
+    long_cost = long_call.ask * (1 + option_buy_fee(long_call))
+    short_credit = short_call.bid * (1 - option_sell_fee(short_call))
     net_debit = long_cost - short_credit
     exercise_costs = (
         long_call.strike_price * FEES.option_exercise
@@ -286,6 +304,84 @@ def analyze_bull_call_spread(
     )
 
 
+def analyze_bear_call_spread(
+    short_call: OptionRow,
+    long_call: OptionRow,
+    underlying: UnderlyingExecution,
+    pricing: PricingAssumptions | None,
+) -> AnalysisItem:
+    """Analyze a short lower-strike call hedged by a long higher-strike call."""
+    _, settlement_tax = asset_fees(underlying.is_etf)
+    short_credit = short_call.bid * (1 - option_sell_fee(short_call))
+    long_cost = long_call.ask * (1 + option_buy_fee(long_call))
+    net_credit = short_credit - long_cost
+    exercise_costs = (
+        short_call.strike_price * (FEES.option_exercise + settlement_tax)
+        + long_call.strike_price * FEES.option_exercise
+    )
+    strike_width = long_call.strike_price - short_call.strike_price
+    max_profit = net_credit
+    max_loss = strike_width - net_credit + exercise_costs
+    break_even = (
+        short_call.strike_price
+        + net_credit
+        - short_call.strike_price * (FEES.option_exercise + settlement_tax)
+    )
+    max_return = max_profit / max_loss * 100 if max_loss > 0 else math.nan
+    return_factor = 1 + max_profit / max_loss if max_loss > 0 else 0
+    issues = [
+        *order_side_issues(
+            "Call فروخته‌شونده", "Bid", short_call.bid, short_call.bid_volume
+        ),
+        *order_side_issues(
+            "Call فروخته‌شونده", "Ask", short_call.ask, short_call.ask_volume
+        ),
+        *order_side_issues(
+            "Call خریداری‌شونده", "Ask", long_call.ask, long_call.ask_volume
+        ),
+        *order_side_issues(
+            "Call خریداری‌شونده", "Bid", long_call.bid, long_call.bid_volume
+        ),
+    ]
+    if net_credit <= 0:
+        issues.append("اعتبار خالص ورود مثبت نیست")
+    short_theoretical = theoretical_call(short_call, underlying.spot, pricing)
+    long_theoretical = theoretical_call(long_call, underlying.spot, pricing)
+    theoretical_spread = (
+        short_theoretical - long_theoretical if pricing else math.nan
+    )
+    return AnalysisItem(
+        long_option_id=long_call.id,
+        short_option_id=short_call.id,
+        active_trading=not issues,
+        inactive_reasons=issues,
+        executable_volume=min(short_call.bid_volume, long_call.ask_volume),
+        break_even=finite_or_none(break_even),
+        max_return_percent=finite_or_none(max_return),
+        max_loss=finite_or_none(max_loss),
+        profit=finite_or_none(max_profit),
+        ytm_percent=finite_or_none(
+            annualized_return(return_factor, short_call.days_to_maturity)
+        ),
+        hedge_percent=finite_or_none(
+            (break_even - underlying.spot) / underlying.spot * 100
+            if underlying.spot > 0
+            else math.nan
+        ),
+        distance_to_max_profit_percent=finite_or_none(
+            (short_call.strike_price - underlying.spot)
+            / underlying.spot
+            * 100
+            if underlying.spot > 0
+            else math.nan
+        ),
+        risk_reward=finite_or_none(
+            max_profit / max_loss if max_loss > 0 else math.nan
+        ),
+        black_scholes_price=finite_or_none(theoretical_spread),
+    )
+
+
 def analyze_conversion(
     call: OptionRow,
     put: OptionRow,
@@ -299,9 +395,11 @@ def analyze_conversion(
         underlying_reference
         if underlying.has_existing_position and underlying_reference > 0
         else underlying_reference * (1 + buy_fee)
+        if underlying_reference > 0
+        else math.nan
     )
-    put_cost = put.ask * (1 + FEES.option_buy)
-    call_credit = call.bid * (1 - FEES.option_sell)
+    put_cost = put.ask * (1 + option_buy_fee(put))
+    call_credit = call.bid * (1 - option_sell_fee(call))
     investment = stock_cost + put_cost - call_credit
     proceeds = call.strike_price * (
         1 - FEES.option_exercise - settlement_tax
@@ -349,6 +447,41 @@ def analyze_conversion(
     )
 
 
+def analyze_long_straddle(
+    call: OptionRow,
+    put: OptionRow,
+) -> AnalysisItem:
+    """Analyze buying an equal-strike, equal-expiry call and put."""
+    call_cost = call.ask * (1 + option_buy_fee(call))
+    put_cost = put.ask * (1 + option_buy_fee(put))
+    total_premium = call_cost + put_cost
+    exercise_cost = call.strike_price * FEES.option_exercise
+    lower_break_even = call.strike_price - total_premium - exercise_cost
+    upper_break_even = call.strike_price + total_premium + exercise_cost
+    downside_max_profit = call.strike_price - total_premium - exercise_cost
+    issues = [
+        *order_side_issues(
+            "Call خریداری‌شونده", "Ask", call.ask, call.ask_volume
+        ),
+        *order_side_issues(
+            "Put خریداری‌شونده", "Ask", put.ask, put.ask_volume
+        ),
+    ]
+    return AnalysisItem(
+        call_option_id=call.id,
+        put_option_id=put.id,
+        active_trading=not issues,
+        inactive_reasons=issues,
+        executable_volume=min(call.ask_volume, put.ask_volume),
+        break_even=finite_or_none(upper_break_even),
+        lower_break_even=finite_or_none(lower_break_even),
+        upper_break_even=finite_or_none(upper_break_even),
+        total_premium=finite_or_none(total_premium),
+        max_loss=finite_or_none(total_premium),
+        downside_max_profit=finite_or_none(downside_max_profit),
+    )
+
+
 def analyze(request: AnalyzeRequest) -> list[AnalysisItem]:
     rows = [
         option
@@ -379,11 +512,34 @@ def analyze(request: AnalyzeRequest) -> list[AnalysisItem]:
             if short_call.strike_price > long_call.strike_price
         ]
 
+    if request.strategy == "bear-call-spread":
+        return [
+            analyze_bear_call_spread(
+                short_call,
+                long_call,
+                request.underlying,
+                request.pricing,
+            )
+            for index, short_call in enumerate(calls)
+            for long_call in calls[index + 1 :]
+            if long_call.strike_price > short_call.strike_price
+        ]
+
     puts_by_strike = {
         option.strike_price: option
         for option in rows
         if option.type == "put"
     }
+    if request.strategy == "long-straddle":
+        return [
+            analyze_long_straddle(
+                call,
+                puts_by_strike[call.strike_price],
+            )
+            for call in calls
+            if call.strike_price in puts_by_strike
+        ]
+
     return [
         analyze_conversion(call, puts_by_strike[call.strike_price], request.underlying)
         for call in calls

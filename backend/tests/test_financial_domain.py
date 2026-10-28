@@ -4,9 +4,12 @@ import math
 import unittest
 
 from financial_service.domain import (
+    analyze_bear_call_spread,
     analyze_bull_call_spread,
     analyze_conversion,
     analyze_covered_call,
+    analyze_long_straddle,
+    annualized_return,
     black_scholes_call,
     historical_volatility,
 )
@@ -25,6 +28,7 @@ def option(
     strike: float,
     bid: float,
     ask: float,
+    market: str = "بورس",
 ) -> OptionRow:
     return OptionRow.model_validate(
         {
@@ -33,7 +37,7 @@ def option(
             "type": kind,
             "underlying": "TEST",
             "underlyingInsCode": "1234567890",
-            "market": "بورس",
+            "market": market,
             "lastPrice": (bid + ask) / 2,
             "bid": bid,
             "bidVolume": 100,
@@ -121,6 +125,45 @@ class FinancialDomainTests(unittest.TestCase):
         self.assertIsNotNone(result.max_loss)
         self.assertGreaterEqual(result.max_loss or 0, 0)
 
+    def test_bear_call_spread_has_credit_and_bounded_loss(self) -> None:
+        result = analyze_bear_call_spread(
+            option(
+                option_id="call-short-10000",
+                kind="call",
+                strike=10_000,
+                bid=700,
+                ask=720,
+            ),
+            option(
+                option_id="call-long-11000",
+                kind="call",
+                strike=11_000,
+                bid=300,
+                ask=320,
+            ),
+            self.underlying,
+            None,
+        )
+        expected_credit = 700 * (1 - 0.00103) - 320 * (1 + 0.00103)
+        expected_exercise_costs = 10_000 * (0.0005 + 0.005) + 11_000 * 0.0005
+        self.assertTrue(result.active_trading)
+        self.assertAlmostEqual(result.profit or 0, expected_credit)
+        self.assertAlmostEqual(
+            result.break_even or 0,
+            10_000 + expected_credit - 10_000 * (0.0005 + 0.005),
+        )
+        self.assertAlmostEqual(
+            result.max_loss or 0,
+            1_000 - expected_credit + expected_exercise_costs,
+        )
+        self.assertAlmostEqual(
+            result.max_return_percent or 0,
+            expected_credit / (result.max_loss or 1) * 100,
+        )
+
+    def test_extreme_annualized_return_does_not_overflow(self) -> None:
+        self.assertTrue(math.isinf(annualized_return(1e100, 1)))
+
     def test_conversion_locks_strike_before_costs(self) -> None:
         call = option(
             option_id="call",
@@ -139,9 +182,133 @@ class FinancialDomainTests(unittest.TestCase):
         result = analyze_conversion(call, put, self.underlying)
         self.assertIsNotNone(result.maturity_proceeds)
         self.assertIsNotNone(result.net_investment)
+        expected_proceeds = 10_500 * (1 - 0.0005 - 0.005)
+        expected_ytm = annualized_return(
+            expected_proceeds / (result.net_investment or 1),
+            call.days_to_maturity,
+        )
+        self.assertAlmostEqual(result.maturity_proceeds or 0, expected_proceeds)
+        self.assertAlmostEqual(result.ytm_percent or 0, expected_ytm)
         self.assertAlmostEqual(
             result.profit or 0,
             (result.maturity_proceeds or 0) - (result.net_investment or 0),
+        )
+
+    def test_ifb_option_buy_uses_ifb_fee(self) -> None:
+        call = option(
+            option_id="call-ifb",
+            kind="call",
+            strike=10_500,
+            bid=600,
+            ask=620,
+            market="فرابورس",
+        )
+        put = option(
+            option_id="put-ifb",
+            kind="put",
+            strike=10_500,
+            bid=380,
+            ask=400,
+            market="فرابورس",
+        )
+        result = analyze_conversion(call, put, self.underlying)
+        expected = (
+            10_000 * (1 + 0.003712)
+            + 400 * (1 + 0.00102)
+            - 600 * (1 - 0.00103)
+        )
+        self.assertAlmostEqual(result.net_investment or 0, expected)
+
+    def test_equity_etf_uses_etf_fee_and_no_transfer_tax(self) -> None:
+        etf = UnderlyingExecution(
+            ask=10_000,
+            ask_volume=10_000,
+            spot=10_000,
+            is_etf=True,
+        )
+        call = option(
+            option_id="call-etf",
+            kind="call",
+            strike=10_500,
+            bid=600,
+            ask=620,
+        )
+        put = option(
+            option_id="put-etf",
+            kind="put",
+            strike=10_500,
+            bid=380,
+            ask=400,
+        )
+        result = analyze_conversion(call, put, etf)
+        expected_investment = (
+            10_000 * (1 + 0.00232)
+            + 400 * (1 + 0.00103)
+            - 600 * (1 - 0.00103)
+        )
+        self.assertAlmostEqual(result.net_investment or 0, expected_investment)
+        self.assertAlmostEqual(
+            result.maturity_proceeds or 0,
+            10_500 * (1 - 0.0005),
+        )
+
+    def test_conversion_does_not_publish_ytm_without_underlying_price(self) -> None:
+        missing_underlying = UnderlyingExecution(
+            ask=0,
+            ask_volume=0,
+            spot=0,
+            is_etf=False,
+        )
+        result = analyze_conversion(
+            option(
+                option_id="call-missing-underlying",
+                kind="call",
+                strike=10_500,
+                bid=600,
+                ask=620,
+            ),
+            option(
+                option_id="put-missing-underlying",
+                kind="put",
+                strike=10_500,
+                bid=380,
+                ask=400,
+            ),
+            missing_underlying,
+        )
+        self.assertFalse(result.active_trading)
+        self.assertIsNone(result.net_investment)
+        self.assertIsNone(result.return_percent)
+        self.assertIsNone(result.ytm_percent)
+
+    def test_long_straddle_has_two_break_evens_and_limited_loss(self) -> None:
+        call = option(
+            option_id="call-straddle",
+            kind="call",
+            strike=10_000,
+            bid=490,
+            ask=500,
+        )
+        put = option(
+            option_id="put-straddle",
+            kind="put",
+            strike=10_000,
+            bid=390,
+            ask=400,
+        )
+        result = analyze_long_straddle(call, put)
+        expected_premium = (500 + 400) * (1 + 0.00103)
+        expected_exercise_cost = 10_000 * 0.0005
+        self.assertTrue(result.active_trading)
+        self.assertAlmostEqual(result.total_premium or 0, expected_premium)
+        self.assertAlmostEqual(result.max_loss or 0, expected_premium)
+        self.assertAlmostEqual(
+            result.lower_break_even or 0,
+            10_000 - expected_premium - expected_exercise_cost,
+        )
+        self.assertAlmostEqual(
+            result.upper_break_even or 0,
+            10_000 + expected_premium + expected_exercise_cost,
         )
 
     def test_existing_underlying_keeps_conversion_active_without_ask(self) -> None:

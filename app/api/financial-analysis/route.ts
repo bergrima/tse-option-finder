@@ -13,10 +13,24 @@ export async function POST(request: Request) {
       signal: controller.signal,
       cache: 'no-store',
     });
-    return new Response(await response.text(), {
+    const responseText = await response.text();
+    const contentType = response.headers.get('Content-Type') ?? '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      return Response.json(
+        {
+          error: response.ok
+            ? 'پاسخ سرویس محاسبات مالی نامعتبر بود.'
+            : response.status >= 500
+              ? 'سرویس محاسبات مالی هنگام محاسبه با خطا روبه‌رو شد.'
+              : responseText || 'محاسبه مالی ناموفق بود.',
+        },
+        { status: response.ok ? 502 : response.status },
+      );
+    }
+    return new Response(responseText, {
       status: response.status,
       headers: {
-        'Content-Type': response.headers.get('Content-Type') ?? 'application/json',
+        'Content-Type': contentType,
         'Cache-Control': 'no-store, max-age=0',
       },
     });

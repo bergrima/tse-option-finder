@@ -1,36 +1,59 @@
 'use client';
 
 import { useEffect, useId, useMemo, useState } from 'react';
-import { CircleDollarSign, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { CircleDollarSign, X } from 'lucide-react';
 
-export type StrategyChartConfig =
+type StrategyChartBase = {
+  title: string;
+  subtitle: string;
+  spotPrice: number;
+  capitalRequired: number;
+  daysToMaturity: number;
+};
+
+export type StrategyChartConfig = StrategyChartBase & (
   | {
       kind: 'covered-call';
-      title: string;
-      subtitle: string;
-      spotPrice: number;
       breakEven: number;
       strike: number;
     }
   | {
       kind: 'bull-call-spread';
-      title: string;
-      subtitle: string;
-      spotPrice: number;
       breakEven: number;
       longStrike: number;
       shortStrike: number;
+      longOptionPrice: number;
+      shortOptionPrice: number;
+    }
+  | {
+      kind: 'bear-call-spread';
+      breakEven: number;
+      longStrike: number;
+      shortStrike: number;
+      netCredit: number;
+      maxLoss: number;
+      longOptionPrice: number;
+      shortOptionPrice: number;
     }
   | {
       kind: 'conversion';
-      title: string;
-      subtitle: string;
-      spotPrice: number;
       strike: number;
       profit: number;
-    };
+    }
+  | {
+      kind: 'long-straddle';
+      strike: number;
+      lowerBreakEven: number;
+      upperBreakEven: number;
+      totalPremium: number;
+    }
+);
 
 const faNumber = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 });
+const faDecimal = new Intl.NumberFormat('fa-IR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
 const WIDTH = 760;
 const HEIGHT = 360;
@@ -39,6 +62,26 @@ const PLOT = { left: 62, right: 24, top: 28, bottom: 52 };
 function formatMoney(value: number) {
   if (!Number.isFinite(value)) return '—';
   return `${value > 0 ? '+' : ''}${faNumber.format(Math.round(value))}`;
+}
+
+function formatSignedPercent(value: number) {
+  if (!Number.isFinite(value)) return '—';
+  return `${value > 0 ? '+' : ''}${faDecimal.format(value)}٪`;
+}
+
+function formatYtm(value: number) {
+  if (!Number.isFinite(value)) return '—';
+  return value > 1000 ? '+۱۰۰۰٪' : formatSignedPercent(value);
+}
+
+function percentDistance(target: number, from: number) {
+  return from > 0 ? ((target - from) / from) * 100 : Number.NaN;
+}
+
+function effectiveYtm(returnPercent: number, daysToMaturity: number) {
+  const factor = 1 + returnPercent / 100;
+  if (daysToMaturity <= 0 || factor <= 0) return Number.NaN;
+  return (factor ** (365 / daysToMaturity) - 1) * 100;
 }
 
 function payoffAt(config: StrategyChartConfig, price: number) {
@@ -53,6 +96,32 @@ function payoffAt(config: StrategyChartConfig, price: number) {
       netDebit
     );
   }
+  if (config.kind === 'bear-call-spread') {
+    if (price <= config.shortStrike) return config.netCredit;
+    if (price >= config.longStrike) return -config.maxLoss;
+    if (price <= config.breakEven) {
+      const profitRange = config.breakEven - config.shortStrike;
+      return profitRange > 0
+        ? config.netCredit * ((config.breakEven - price) / profitRange)
+        : 0;
+    }
+    const lossRange = config.longStrike - config.breakEven;
+    return lossRange > 0
+      ? -config.maxLoss * ((price - config.breakEven) / lossRange)
+      : -config.maxLoss;
+  }
+  if (config.kind === 'long-straddle') {
+    const exerciseCost = Math.max(
+      0,
+      config.upperBreakEven - config.strike - config.totalPremium,
+    );
+    const intrinsicValue = Math.abs(price - config.strike);
+    return (
+      intrinsicValue -
+      config.totalPremium -
+      (intrinsicValue > 0 ? exerciseCost : 0)
+    );
+  }
   return config.profit;
 }
 
@@ -65,12 +134,24 @@ function strategyMetrics(config: StrategyChartConfig) {
     ] as const;
   }
   if (config.kind === 'bull-call-spread') {
-    const maxLoss = config.breakEven - config.longStrike;
-    const maxProfit = config.shortStrike - config.longStrike - maxLoss;
     return [
       { label: 'نقطه سر‌به‌سر', value: config.breakEven, tone: 'neutral' },
-      { label: 'حداکثر سود', value: maxProfit, tone: 'profit' },
-      { label: 'حداکثر زیان', value: maxLoss, tone: 'loss' },
+      { label: 'قیمت Call خرید (Ask)', value: config.longOptionPrice, tone: 'buy' },
+      { label: 'قیمت Call فروش (Bid)', value: config.shortOptionPrice, tone: 'sell' },
+    ] as const;
+  }
+  if (config.kind === 'bear-call-spread') {
+    return [
+      { label: 'نقطه سر‌به‌سر', value: config.breakEven, tone: 'neutral' },
+      { label: 'قیمت Call خرید (Ask)', value: config.longOptionPrice, tone: 'buy' },
+      { label: 'قیمت Call فروش (Bid)', value: config.shortOptionPrice, tone: 'sell' },
+    ] as const;
+  }
+  if (config.kind === 'long-straddle') {
+    return [
+      { label: 'سر‌به‌سر پایین', value: config.lowerBreakEven, tone: 'neutral' },
+      { label: 'سر‌به‌سر بالا', value: config.upperBreakEven, tone: 'neutral' },
+      { label: 'حداکثر زیان', value: config.totalPremium, tone: 'loss' },
     ] as const;
   }
   return [
@@ -86,7 +167,12 @@ export function StrategyPayoffChart({
   config: StrategyChartConfig;
   onClose: () => void;
 }) {
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [hoverState, setHovered] = useState<{
+    price: number;
+    payoff: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const chartId = useId().replaceAll(':', '');
 
   useEffect(() => {
@@ -106,8 +192,17 @@ export function StrategyPayoffChart({
     const referencePrices = [config.spotPrice];
     if (config.kind === 'covered-call') {
       referencePrices.push(config.breakEven, config.strike);
-    } else if (config.kind === 'bull-call-spread') {
+    } else if (
+      config.kind === 'bull-call-spread' ||
+      config.kind === 'bear-call-spread'
+    ) {
       referencePrices.push(config.breakEven, config.longStrike, config.shortStrike);
+    } else if (config.kind === 'long-straddle') {
+      referencePrices.push(
+        config.lowerBreakEven,
+        config.strike,
+        config.upperBreakEven,
+      );
     } else {
       referencePrices.push(config.strike);
     }
@@ -137,17 +232,41 @@ export function StrategyPayoffChart({
     return { points, xMin, xMax, yMin, yMax, x, y, path, areaPath, plotWidth, plotHeight };
   }, [config]);
 
+  const hovered = hoverState
+    ? (() => {
+        const payoff = payoffAt(config, hoverState.price);
+        return { ...hoverState, payoff, y: chart.y(payoff) };
+      })()
+    : null;
+
   const metrics = strategyMetrics(config);
-  const hovered = hoverIndex === null ? null : chart.points[hoverIndex];
   const zeroY = chart.y(0);
   const xTicks = Array.from({ length: 5 }, (_, index) => chart.xMin + ((chart.xMax - chart.xMin) * index) / 4);
   const yTicks = Array.from({ length: 5 }, (_, index) => chart.yMax - ((chart.yMax - chart.yMin) * index) / 4);
-  const strikeMarkers = config.kind === 'bull-call-spread'
+  const strikeMarkers = config.kind === 'bull-call-spread' || config.kind === 'bear-call-spread'
     ? [
         { value: config.longStrike, label: 'اعمال خرید' },
         { value: config.shortStrike, label: 'اعمال فروش' },
       ]
     : [{ value: config.strike, label: 'قیمت اعمال' }];
+  const hoverReturnPercent = hovered && config.capitalRequired > 0
+    ? (hovered.payoff / config.capitalRequired) * 100
+    : Number.NaN;
+  const hoverYtm = effectiveYtm(hoverReturnPercent, config.daysToMaturity);
+  const breakEvenPrice = config.kind === 'conversion'
+    ? null
+    : config.kind === 'long-straddle'
+      ? hovered && hovered.price < config.strike
+        ? config.lowerBreakEven
+        : config.upperBreakEven
+      : config.breakEven;
+  const maxReturnPrice = config.kind === 'covered-call'
+    ? config.strike
+    : config.kind === 'bull-call-spread'
+      ? config.shortStrike
+      : config.kind === 'bear-call-spread'
+        ? config.shortStrike
+      : null;
 
   return (
     <dialog
@@ -239,19 +358,64 @@ export function StrategyPayoffChart({
               onPointerMove={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-                setHoverIndex(Math.round(ratio * (chart.points.length - 1)));
+                const price = chart.xMin + (chart.xMax - chart.xMin) * ratio;
+                const payoff = payoffAt(config, price);
+                setHovered({
+                  price,
+                  payoff,
+                  x: PLOT.left + chart.plotWidth * ratio,
+                  y: chart.y(payoff),
+                });
               }}
-              onPointerLeave={() => setHoverIndex(null)}
+              onPointerLeave={() => setHovered(null)}
             />
           </svg>
 
           {hovered && (
-            <div className="payoff-tooltip" style={{ left: `${((chart.x(hovered.price) - PLOT.left) / chart.plotWidth) * 100}%` }}>
-              <span>قیمت دارایی: <strong>{faNumber.format(Math.round(hovered.price))}</strong></span>
-              <span className={hovered.payoff >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
-                {hovered.payoff >= 0 ? <TrendingUp className="size-3.5" /> : <TrendingDown className="size-3.5" />}
-                {hovered.payoff >= 0 ? 'سود' : 'زیان'}: <strong dir="ltr">{formatMoney(hovered.payoff)}</strong>
-              </span>
+            <div
+              className={`payoff-tooltip ${hovered.x > WIDTH * 0.7 ? 'payoff-tooltip-before' : 'payoff-tooltip-after'} ${hovered.y < PLOT.top + 82 ? 'payoff-tooltip-below' : 'payoff-tooltip-above'}`}
+              style={{
+                left: `${(hovered.x / WIDTH) * 100}%`,
+                top: `${(hovered.y / HEIGHT) * 100}%`,
+              }}
+            >
+              <div className="payoff-tooltip-row">
+                <span>قیمت دارایی پایه:</span>
+                <strong>{faNumber.format(Math.round(hovered.price))}</strong>
+              </div>
+              <div className="payoff-tooltip-row">
+                <span>فاصله از قیمت فعلی:</span>
+                <strong dir="ltr">{formatSignedPercent(percentDistance(hovered.price, config.spotPrice))}</strong>
+              </div>
+              <div className={`payoff-tooltip-row ${hovered.payoff >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                <span>{hovered.payoff >= 0 ? 'سود ریالی:' : 'زیان ریالی:'}</span>
+                <strong dir="ltr">{formatMoney(hovered.payoff)}</strong>
+              </div>
+              <div className={`payoff-tooltip-row ${hoverReturnPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                <span>بازده درصدی:</span>
+                <strong dir="ltr">{formatSignedPercent(hoverReturnPercent)}</strong>
+              </div>
+              <div className="payoff-tooltip-row">
+                <span>YTM مؤثر سالانه:</span>
+                <strong dir="ltr">{formatYtm(hoverYtm)}</strong>
+              </div>
+              <div className="payoff-tooltip-divider" />
+              <div className="payoff-tooltip-row">
+                <span>فاصله تا نقطه سر‌به‌سر:</span>
+                <strong dir="ltr">
+                  {breakEvenPrice === null ? 'ندارد' : formatSignedPercent(percentDistance(breakEvenPrice, hovered.price))}
+                </strong>
+              </div>
+              <div className="payoff-tooltip-row">
+                <span>فاصله تا حداکثر بازده:</span>
+                <strong dir="ltr">
+                  {config.kind === 'long-straddle'
+                    ? 'نامحدود'
+                    : maxReturnPrice === null
+                      ? '۰٫۰۰٪'
+                      : formatSignedPercent(percentDistance(maxReturnPrice, hovered.price))}
+                </strong>
+              </div>
             </div>
           )}
         </div>
