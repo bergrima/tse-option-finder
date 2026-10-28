@@ -68,14 +68,50 @@ class FinancialDomainTests(unittest.TestCase):
     def test_asset_kind_selects_the_correct_buy_fee_and_tax(self) -> None:
         expected = {
             "stock": (0.003712, 0.005),
-            "equity-etf": (0.00232, 0),
-            "mixed-etf": (0.001215, 0),
-            "fixed-income-etf": (0.000375, 0),
+            "equity-etf": (0.002245, 0),
+            "mixed-etf": (0.001175, 0),
+            "fixed-income-etf": (0.00036875, 0),
             "commodity-etf": (0.0012, 0),
         }
         for asset_kind, fees in expected.items():
             with self.subTest(asset_kind=asset_kind):
                 self.assertEqual(asset_fees(asset_kind), fees)
+
+    def test_conversion_example_and_existing_asset_reconciliation(self) -> None:
+        call = option(option_id="c", kind="call", strike=30_000, bid=1000, ask=1010)
+        put = option(option_id="p", kind="put", strike=30_000, bid=490, ask=500)
+        for kind, buy_fee, tax in [("stock", 0.003712, 0.005),
+                                   ("equity-etf", 0.002245, 0)]:
+            with self.subTest(kind=kind):
+                base = UnderlyingExecution(ask=28_500, ask_volume=10_000,
+                                           spot=28_500, asset_kind=kind)
+                bought = analyze_conversion(call, put, base)
+                held = analyze_conversion(call, put,
+                    base.model_copy(update={"has_existing_position": True}))
+                investment = 28_500 + 28_500 * buy_fee + 500.515 - 998.97
+                proceeds = 30_000 - 15 - 30_000 * tax
+                self.assertAlmostEqual(bought.net_investment, investment)
+                self.assertAlmostEqual(bought.maturity_proceeds, proceeds)
+                self.assertAlmostEqual(bought.profit, proceeds - investment)
+                self.assertAlmostEqual(bought.net_investment - held.net_investment,
+                                       28_500 * buy_fee)
+                self.assertAlmostEqual(bought.ytm_percent,
+                    ((proceeds / investment) ** (365 / 30) - 1) * 100)
+
+    def test_conversion_rejects_different_strikes(self) -> None:
+        with self.assertRaises(ValueError):
+            analyze_conversion(
+                option(option_id="c", kind="call", strike=30_000, bid=1000, ask=1010),
+                option(option_id="p", kind="put", strike=31_000, bid=490, ask=500),
+                self.underlying)
+
+    def test_chart_costs_reconcile_covered_call_table(self) -> None:
+        result = analyze_covered_call(
+            option(option_id="c", kind="call", strike=11_000, bid=500, ask=520),
+            self.underlying, None)
+        chart_profit = 11_000 - result.entry_cost - result.short_exercise_cost
+        self.assertAlmostEqual(chart_profit / result.break_even * 100,
+                               result.max_return_percent)
 
     def test_covered_call_returns_finite_metrics(self) -> None:
         result = analyze_covered_call(
@@ -255,7 +291,7 @@ class FinancialDomainTests(unittest.TestCase):
         )
         result = analyze_conversion(call, put, etf)
         expected_investment = (
-            10_000 * (1 + 0.00232)
+            10_000 * (1 + 0.002245)
             + 400 * (1 + 0.00103)
             - 600 * (1 - 0.00103)
         )
@@ -309,15 +345,15 @@ class FinancialDomainTests(unittest.TestCase):
             bid=390,
             ask=400,
         )
-        result = analyze_long_straddle(call, put)
+        result = analyze_long_straddle(call, put, self.underlying)
         expected_premium = (500 + 400) * (1 + 0.00103)
         expected_exercise_cost = 10_000 * 0.0005
         self.assertTrue(result.active_trading)
         self.assertAlmostEqual(result.total_premium or 0, expected_premium)
-        self.assertAlmostEqual(result.max_loss or 0, expected_premium)
+        self.assertAlmostEqual(result.max_loss or 0, expected_premium + 55)
         self.assertAlmostEqual(
             result.lower_break_even or 0,
-            10_000 - expected_premium - expected_exercise_cost,
+            10_000 - expected_premium - 55,
         )
         self.assertAlmostEqual(
             result.upper_break_even or 0,

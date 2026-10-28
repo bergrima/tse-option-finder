@@ -87,7 +87,10 @@ async def price_history(ins_code: str) -> Any:
 
 @app.post("/analyze", response_model=AnalyzeResponse)
 async def analyze_strategy(request: AnalyzeRequest) -> AnalyzeResponse:
-    return AnalyzeResponse(items=analyze(request))
+    try:
+        return AnalyzeResponse(items=analyze(request))
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post(

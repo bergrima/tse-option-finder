@@ -83,11 +83,17 @@ async function getAssetType(insCode: string, signal: AbortSignal) {
     signal,
   });
   const info = payload.instrumentInfo;
+  if (!info?.lVal30 || !info.sector?.lSecVal) {
+    throw new Error('مشخصات معتبر نوع دارایی پایه در دسترس نیست.');
+  }
   const description = normalizeDescription(
     `${info?.cgrValCotTitle ?? ''} ${info?.sector?.lSecVal ?? ''} ${info?.faraDesc ?? ''} ${info?.lVal30 ?? ''} ${info?.lVal18AFC ?? ''}`,
   );
   const isEtf =
-    numeric(info?.etfIssuedUnit) > 0 || description.includes('صندوق');
+    numeric(info.etfIssuedUnit) > 0 ||
+    normalizeDescription(info.sector.lSecVal).includes('صندوق سرمایه گذاری قابل معامله') ||
+    normalizeDescription(info.lVal30).startsWith('صندوق ') ||
+    normalizeDescription(info.lVal30).startsWith('ص.س.');
   const classification = classifyAsset(isEtf, description);
   const result = {
     isEtf,

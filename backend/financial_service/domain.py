@@ -18,12 +18,12 @@ from .models import (
 class FeeSchedule:
     stock_buy: float = 0.003712
     stock_sell: float = 0.0088
-    equity_etf_buy: float = 0.00232
-    equity_etf_sell: float = 0.002375
-    mixed_etf_buy: float = 0.001215
-    mixed_etf_sell: float = 0.0013225
-    fixed_income_etf_buy: float = 0.000375
-    fixed_income_etf_sell: float = 0.000375
+    equity_etf_buy: float = 0.002245
+    equity_etf_sell: float = 0.0023
+    mixed_etf_buy: float = 0.001175
+    mixed_etf_sell: float = 0.0012625
+    fixed_income_etf_buy: float = 0.00036875
+    fixed_income_etf_sell: float = 0.00036875
     commodity_etf_buy: float = 0.0012
     commodity_etf_sell: float = 0.0012
     option_buy_tse: float = 0.00103
@@ -218,6 +218,8 @@ def analyze_covered_call(
     spot = underlying.spot or underlying.ask
     return AnalysisItem(
         option_id=option.id,
+        entry_cost=finite_or_none(break_even),
+        short_exercise_cost=option.strike_price * (FEES.option_exercise + settlement_tax),
         active_trading=not issues,
         inactive_reasons=issues,
         executable_volume=option.bid_volume,
@@ -258,8 +260,14 @@ def analyze_bull_call_spread(
         * (FEES.option_exercise + settlement_tax)
     )
     strike_width = short_call.strike_price - long_call.strike_price
-    max_profit = strike_width - net_debit - exercise_costs
-    max_loss = max(net_debit, 0)
+    # Physical exercise charges cause a jump at each strike. Include both
+    # sides of those boundaries when computing extrema.
+    long_exercise_cost = long_call.strike_price * FEES.option_exercise
+    short_exercise_cost = short_call.strike_price * (FEES.option_exercise + settlement_tax)
+    max_profit = max(-net_debit, strike_width - net_debit - long_exercise_cost,
+                     strike_width - net_debit - exercise_costs)
+    max_loss = max(net_debit + long_exercise_cost,
+                   net_debit + exercise_costs - strike_width, 0)
     break_even = (
         long_call.strike_price
         + net_debit
@@ -288,6 +296,9 @@ def analyze_bull_call_spread(
     )
     return AnalysisItem(
         long_option_id=long_call.id,
+        entry_cost=finite_or_none(net_debit),
+        long_exercise_cost=long_exercise_cost,
+        short_exercise_cost=short_exercise_cost,
         short_option_id=short_call.id,
         active_trading=not issues,
         inactive_reasons=issues,
@@ -334,7 +345,7 @@ def analyze_bear_call_spread(
     )
     strike_width = long_call.strike_price - short_call.strike_price
     max_profit = net_credit
-    max_loss = strike_width - net_credit + exercise_costs
+    max_loss = max(strike_width - net_credit + exercise_costs, 0)
     break_even = (
         short_call.strike_price
         + net_credit
@@ -365,6 +376,9 @@ def analyze_bear_call_spread(
     )
     return AnalysisItem(
         long_option_id=long_call.id,
+        entry_cost=finite_or_none(-net_credit),
+        long_exercise_cost=long_call.strike_price * FEES.option_exercise,
+        short_exercise_cost=short_call.strike_price * (FEES.option_exercise + settlement_tax),
         short_option_id=short_call.id,
         active_trading=not issues,
         inactive_reasons=issues,
@@ -400,6 +414,11 @@ def analyze_conversion(
     put: OptionRow,
     underlying: UnderlyingExecution,
 ) -> AnalysisItem:
+    if (call.strike_price != put.strike_price
+            or maturity_key(call) != maturity_key(put)
+            or call.underlying_ins_code != put.underlying_ins_code
+            or call.type != "call" or put.type != "put"):
+        raise ValueError("کانورژن به Call و Put هم‌اعمال، هم‌سررسید و با دارایی پایه یکسان نیاز دارد.")
     buy_fee, settlement_tax = asset_fees(underlying.asset_kind)
     underlying_reference = (
         underlying.spot if underlying.has_existing_position else underlying.ask
@@ -463,15 +482,18 @@ def analyze_conversion(
 def analyze_long_straddle(
     call: OptionRow,
     put: OptionRow,
+    underlying: UnderlyingExecution,
 ) -> AnalysisItem:
     """Analyze buying an equal-strike, equal-expiry call and put."""
     call_cost = call.ask * (1 + option_buy_fee(call))
     put_cost = put.ask * (1 + option_buy_fee(put))
     total_premium = call_cost + put_cost
     exercise_cost = call.strike_price * FEES.option_exercise
-    lower_break_even = call.strike_price - total_premium - exercise_cost
+    _, settlement_tax = asset_fees(underlying.asset_kind)
+    put_exercise_cost = put.strike_price * (FEES.option_exercise + settlement_tax)
+    lower_break_even = call.strike_price - total_premium - put_exercise_cost
     upper_break_even = call.strike_price + total_premium + exercise_cost
-    downside_max_profit = call.strike_price - total_premium - exercise_cost
+    downside_max_profit = call.strike_price - total_premium - put_exercise_cost
     issues = [
         *order_side_issues(
             "Call خریداری‌شونده", "Ask", call.ask, call.ask_volume
@@ -483,6 +505,9 @@ def analyze_long_straddle(
     return AnalysisItem(
         call_option_id=call.id,
         put_option_id=put.id,
+        entry_cost=total_premium,
+        long_exercise_cost=exercise_cost,
+        short_exercise_cost=put_exercise_cost,
         active_trading=not issues,
         inactive_reasons=issues,
         executable_volume=min(call.ask_volume, put.ask_volume),
@@ -490,17 +515,21 @@ def analyze_long_straddle(
         lower_break_even=finite_or_none(lower_break_even),
         upper_break_even=finite_or_none(upper_break_even),
         total_premium=finite_or_none(total_premium),
-        max_loss=finite_or_none(total_premium),
+        max_loss=finite_or_none(total_premium + max(exercise_cost, put_exercise_cost)),
         downside_max_profit=finite_or_none(downside_max_profit),
     )
 
 
 def analyze(request: AnalyzeRequest) -> list[AnalysisItem]:
+    if request.underlying.asset_kind == "commodity-etf":
+        raise ValueError("اختیار بورس کالا به جدول کارمزد و تسویه مستقل نیاز دارد و فعلاً پشتیبانی نمی‌شود.")
     rows = [
         option
         for option in request.options
         if maturity_key(option) == request.maturity_key
     ]
+    if len({row.underlying_ins_code for row in rows}) > 1:
+        raise ValueError("تمام پایه‌های استراتژی باید یک دارایی پایه داشته باشند.")
     if request.strategy == "covered-call":
         return [
             analyze_covered_call(option, request.underlying, request.pricing)
@@ -548,6 +577,7 @@ def analyze(request: AnalyzeRequest) -> list[AnalysisItem]:
             analyze_long_straddle(
                 call,
                 puts_by_strike[call.strike_price],
+                request.underlying,
             )
             for call in calls
             if call.strike_price in puts_by_strike

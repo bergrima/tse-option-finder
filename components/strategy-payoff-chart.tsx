@@ -4,6 +4,9 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { CircleDollarSign, X } from 'lucide-react';
 
 type StrategyChartBase = {
+  entryCost?: number;
+  longExerciseCost?: number;
+  shortExerciseCost?: number;
   title: string;
   subtitle: string;
   spotPrice: number;
@@ -86,35 +89,29 @@ function effectiveYtm(returnPercent: number, daysToMaturity: number) {
 
 function payoffAt(config: StrategyChartConfig, price: number) {
   if (config.kind === 'covered-call') {
-    return Math.min(price, config.strike) - config.breakEven;
+    return Math.min(price, config.strike) - config.breakEven -
+      (price > config.strike ? (config.shortExerciseCost ?? 0) : 0);
   }
   if (config.kind === 'bull-call-spread') {
-    const netDebit = config.breakEven - config.longStrike;
+    const netDebit = config.entryCost ?? config.breakEven - config.longStrike;
     return (
       Math.max(price - config.longStrike, 0) -
       Math.max(price - config.shortStrike, 0) -
-      netDebit
+      netDebit -
+      (price > config.longStrike ? (config.longExerciseCost ?? 0) : 0) -
+      (price > config.shortStrike ? (config.shortExerciseCost ?? 0) : 0)
     );
   }
   if (config.kind === 'bear-call-spread') {
-    if (price <= config.shortStrike) return config.netCredit;
-    if (price >= config.longStrike) return -config.maxLoss;
-    if (price <= config.breakEven) {
-      const profitRange = config.breakEven - config.shortStrike;
-      return profitRange > 0
-        ? config.netCredit * ((config.breakEven - price) / profitRange)
-        : 0;
-    }
-    const lossRange = config.longStrike - config.breakEven;
-    return lossRange > 0
-      ? -config.maxLoss * ((price - config.breakEven) / lossRange)
-      : -config.maxLoss;
+    return config.netCredit + Math.max(price - config.longStrike, 0) -
+      Math.max(price - config.shortStrike, 0) -
+      (price > config.longStrike ? (config.longExerciseCost ?? 0) : 0) -
+      (price > config.shortStrike ? (config.shortExerciseCost ?? 0) : 0);
   }
   if (config.kind === 'long-straddle') {
-    const exerciseCost = Math.max(
-      0,
-      config.upperBreakEven - config.strike - config.totalPremium,
-    );
+    const exerciseCost = price < config.strike
+      ? (config.shortExerciseCost ?? 0)
+      : (config.longExerciseCost ?? 0);
     const intrinsicValue = Math.abs(price - config.strike);
     return (
       intrinsicValue -
@@ -129,7 +126,7 @@ function strategyMetrics(config: StrategyChartConfig) {
   if (config.kind === 'covered-call') {
     return [
       { label: 'نقطه سر‌به‌سر', value: config.breakEven, tone: 'neutral' },
-      { label: 'حداکثر سود', value: config.strike - config.breakEven, tone: 'profit' },
+      { label: 'سود در صورت اعمال', value: config.strike - config.breakEven - (config.shortExerciseCost ?? 0), tone: 'profit' },
       { label: 'حداکثر زیان', value: config.breakEven, tone: 'loss' },
     ] as const;
   }
@@ -151,12 +148,12 @@ function strategyMetrics(config: StrategyChartConfig) {
     return [
       { label: 'سر‌به‌سر پایین', value: config.lowerBreakEven, tone: 'neutral' },
       { label: 'سر‌به‌سر بالا', value: config.upperBreakEven, tone: 'neutral' },
-      { label: 'حداکثر زیان', value: config.totalPremium, tone: 'loss' },
+      { label: 'زیان با هزینه اعمال', value: config.totalPremium + Math.max(config.longExerciseCost ?? 0, config.shortExerciseCost ?? 0), tone: 'loss' },
     ] as const;
   }
   return [
     { label: 'قیمت اعمال مشترک', value: config.strike, tone: 'neutral' },
-    { label: config.profit >= 0 ? 'سود قطعی سررسید' : 'زیان قطعی سررسید', value: Math.abs(config.profit), tone: config.profit >= 0 ? 'profit' : 'loss' },
+    { label: config.profit >= 0 ? 'سود با تسویه فیزیکی' : 'زیان با تسویه فیزیکی', value: Math.abs(config.profit), tone: config.profit >= 0 ? 'profit' : 'loss' },
   ] as const;
 }
 

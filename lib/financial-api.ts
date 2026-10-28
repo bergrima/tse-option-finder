@@ -29,6 +29,9 @@ export type PricingAssumptions = {
 };
 
 export type FinancialAnalysisItem = {
+  entryCost: number | null;
+  longExerciseCost: number;
+  shortExerciseCost: number;
   optionId?: string;
   longOptionId?: string;
   shortOptionId?: string;

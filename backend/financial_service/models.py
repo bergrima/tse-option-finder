@@ -75,6 +75,9 @@ class AnalyzeRequest(ApiModel):
 
 
 class AnalysisItem(ApiModel):
+    entry_cost: float | None = None
+    long_exercise_cost: float = 0
+    short_exercise_cost: float = 0
     option_id: str | None = None
     long_option_id: str | None = None
     short_option_id: str | None = None

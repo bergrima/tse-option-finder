@@ -2616,6 +2616,7 @@ function CoveredCallView({
             showChart: () =>
               setChartConfig({
                 kind: 'covered-call',
+                shortExerciseCost: analysis.shortExerciseCost,
                 title: `Covered Call · ${normalizePersian(option.ticker)}`,
                 subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${option.maturityJalali || option.maturity}`,
                 spotPrice: calculationUnderlyingPrice,
@@ -3245,6 +3246,9 @@ function BullCallSpreadView({
           chartConfig: isBear
             ? {
                 kind: 'bear-call-spread' as const,
+                entryCost: financialNumber(analysis.entryCost),
+                longExerciseCost: analysis.longExerciseCost,
+                shortExerciseCost: analysis.shortExerciseCost,
                 title: `${strategyLabel} · ${normalizePersian(longCall.ticker)} / ${normalizePersian(shortCall.ticker)}`,
                 subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${longCall.maturityJalali || longCall.maturity}`,
                 spotPrice: spot,
@@ -3260,6 +3264,9 @@ function BullCallSpreadView({
               }
             : {
                 kind: 'bull-call-spread' as const,
+                entryCost: financialNumber(analysis.entryCost),
+                longExerciseCost: analysis.longExerciseCost,
+                shortExerciseCost: analysis.shortExerciseCost,
                 title: `${strategyLabel} · ${normalizePersian(longCall.ticker)} / ${normalizePersian(shortCall.ticker)}`,
                 subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${longCall.maturityJalali || longCall.maturity}`,
                 spotPrice: spot,
@@ -4189,7 +4196,7 @@ function ConversionView({
               : 'دارایی پایه با Ask خریداری می‌شود. '}
             Put با Ask خریداری و Call با Bid فروخته می‌شود. دریافتی سررسید برابر
             قیمت اعمال پس از هزینه اعمال و مالیات تسویه است؛ بنابراین بازده به
-            مسیر قیمت دارایی پایه وابسته نیست. کارمزد خرید Put و فروش Call در
+            مسیر قیمت دارایی پایه با فرض تسویه فیزیکی موفق وابسته نیست؛ روی قیمت اعمال، اعمال خودکار تضمین نمی‌شود. کارمزد خرید Put و فروش Call در
             سرمایه‌گذاری خالص لحاظ شده است. ردیف خاکستری یعنی یکی از سه جزء سفارش
             معتبر ندارد.
             {activeBook && (
@@ -4313,6 +4320,8 @@ function LongStraddleView({
             showChart: () =>
               setChartConfig({
                 kind: 'long-straddle',
+                longExerciseCost: analysis.longExerciseCost,
+                shortExerciseCost: analysis.shortExerciseCost,
                 title: `Long Straddle · ${normalizePersian(call.ticker)} / ${normalizePersian(put.ticker)}`,
                 subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${call.maturityJalali || call.maturity}`,
                 spotPrice,
