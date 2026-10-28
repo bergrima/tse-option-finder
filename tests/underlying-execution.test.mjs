@@ -1,0 +1,26 @@
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { transpileModule, ModuleKind } from 'typescript';
+
+const source = readFileSync(new URL('../lib/underlying-execution.ts', import.meta.url), 'utf8');
+const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.ESNext } });
+const { executableUnderlyingQuote: quote } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+const fzer = [{ pMeDem: 334300, qTitMeDem: 5053553, pMeOf: 334700, qTitMeOf: 400 }];
+const blocked = quote(fzer, 314900, 334300, 'A ');
+assert.equal(blocked.ask, 0);
+assert.equal(blocked.askVolume, 0);
+assert.equal(blocked.buyQueue, true);
+assert.match(blocked.buyBlockedReason, /صف خرید/);
+const valid = quote([...fzer, { pMeOf: 334300, qTitMeOf: 1500 }], 314900, 334300, 'A');
+assert.equal(valid.ask, 334300);
+assert.equal(valid.askVolume, 1500);
+assert.equal(valid.buyBlockedReason, '');
+assert.equal(valid.buyQueue, false);
+assert.equal(quote(fzer, 0, 0, 'A').ask, 0);
+assert.equal(quote([{ pMeOf: 330000, qTitMeOf: 1000 }], 314900, 334300, 'IS').ask, 0);
+assert.equal(quote([{ pMeOf: 330000, qTitMeOf: 0 }], 314900, 334300, 'A').askVolume, 0);
+const sellQueue = quote([{ pMeOf: 314900, qTitMeOf: 5000 }], 314900, 334300, 'A');
+assert.equal(sellQueue.sellQueue, true);
+assert.equal(sellQueue.ask, 314900);
+assert.equal(sellQueue.buyBlockedReason, '');
+console.log('Order execution checks passed (Fzer queue, valid range, halt, missing range, zero volume, sell queue).');

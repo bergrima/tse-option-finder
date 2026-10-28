@@ -39,6 +39,7 @@ def option(
             "underlying": "TEST",
             "underlyingInsCode": "1234567890",
             "market": market,
+            "contractSize": 1000,
             "lastPrice": (bid + ask) / 2,
             "bid": bid,
             "bidVolume": 100,
@@ -104,6 +105,31 @@ class FinancialDomainTests(unittest.TestCase):
                 option(option_id="c", kind="call", strike=30_000, bid=1000, ask=1010),
                 option(option_id="p", kind="put", strike=31_000, bid=490, ask=500),
                 self.underlying)
+
+    def test_buy_queue_blocks_new_purchase_but_not_existing_holding(self) -> None:
+        call = option(option_id="c", kind="call", strike=320_000, bid=41_000, ask=42_000)
+        put = option(option_id="p", kind="put", strike=320_000, bid=9_000, ask=13_100)
+        blocked = UnderlyingExecution(ask=0, ask_volume=0, spot=334_300,
+            asset_kind="stock", buy_blocked_reason="دارایی پایه صف خرید است")
+        for strategy in (lambda base: analyze_conversion(call, put, base),
+                         lambda base: analyze_covered_call(call, base, None)):
+            result = strategy(blocked)
+            self.assertFalse(result.active_trading)
+            self.assertIn("دارایی پایه صف خرید است", result.inactive_reasons)
+            self.assertEqual(result.executable_volume, 0)
+            self.assertIsNone(result.ytm_percent)
+            held = strategy(blocked.model_copy(update={"has_existing_position": True}))
+            self.assertTrue(held.active_trading)
+            self.assertGreater(held.executable_volume, 0)
+
+    def test_underlying_volume_caps_whole_contract_capacity(self) -> None:
+        call = option(option_id="c", kind="call", strike=11_000, bid=500, ask=520)
+        for shares, expected in [(400, 0), (1000, 1), (2500, 2)]:
+            with self.subTest(shares=shares):
+                base = self.underlying.model_copy(update={"ask_volume": shares})
+                result = analyze_covered_call(call, base, None)
+                self.assertEqual(result.executable_volume, expected)
+                self.assertEqual(result.active_trading, expected > 0)
 
     def test_chart_costs_reconcile_covered_call_table(self) -> None:
         result = analyze_covered_call(

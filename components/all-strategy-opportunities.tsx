@@ -98,6 +98,7 @@ export function AllStrategyOpportunities({ rows, strategy, onlyActive, onBack, o
               const results = await requestFinancialAnalysis({
                 strategy, options, maturityKey: maturity,
                 underlying: { ask: quote.ask, askVolume: quote.askVolume, spot: quote.last, assetKind: quote.assetKind,
+                  buyBlockedReason: quote.buyBlockedReason,
                   hasExistingPosition: hasExistingPosition && (strategy === 'conversion' || strategy === 'covered-call') },
               }, controller.signal);
               const byId = new Map(options.map(row => [row.id, row]));

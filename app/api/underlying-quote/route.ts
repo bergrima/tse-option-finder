@@ -1,4 +1,5 @@
 import { fetchTsetmcJson } from '@/lib/tsetmc-api';
+import { executableUnderlyingQuote } from '@/lib/underlying-execution';
 
 const ASSET_TYPE_TTL_MS = 24 * 60 * 60 * 1000;
 type AssetKind =
@@ -116,7 +117,7 @@ export async function GET(request: Request) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
-    const [limitsPayload, closingPayload, assetType] = await Promise.all([
+    const [limitsPayload, closingPayload, assetType, infoPayload] = await Promise.all([
       fetchTsetmcJson<{ bestLimits?: Array<Record<string, unknown>> }>({
         directPath: `BestLimits/${insCode}`,
         proxyPath: `best-limits/${insCode}`,
@@ -128,20 +129,27 @@ export async function GET(request: Request) {
         signal: controller.signal,
       }),
       getAssetType(insCode, controller.signal),
+      fetchTsetmcJson<{ instrumentInfo?: { staticThreshold?: { psGelStaMin?: number; psGelStaMax?: number } } }>({
+        directPath: `Instrument/GetInstrumentInfo/${insCode}`,
+        proxyPath: `instrument-info/${insCode}`,
+        signal: controller.signal,
+      }),
     ]);
-    const first = limitsPayload.bestLimits?.find(
-      (item) => numeric(item.number) === 1,
-    );
-    if (!first) throw new Error('سرخط سفارش دارایی پایه در دسترس نیست.');
     const closing = closingPayload.closingPriceInfo;
     if (!closing || numeric(closing.pDrCotVal) <= 0) {
       throw new Error('آخرین قیمت دارایی پایه در دسترس نیست.');
     }
+    const state = closing.instrumentState as { cEtaval?: string } | undefined;
+    const execution = executableUnderlyingQuote(
+      limitsPayload.bestLimits ?? [],
+      numeric(infoPayload.instrumentInfo?.staticThreshold?.psGelStaMin),
+      numeric(infoPayload.instrumentInfo?.staticThreshold?.psGelStaMax),
+      state?.cEtaval ?? '',
+    );
 
     return Response.json(
       {
-        ask: numeric(first.pMeOf),
-        askVolume: numeric(first.qTitMeOf),
+        ...execution,
         last: numeric(closing.pDrCotVal),
         yesterday: numeric(closing.priceYesterday),
         marketTime: numeric(closing.hEven ?? closing.lastHEven),

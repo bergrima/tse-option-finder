@@ -177,6 +177,27 @@ def order_side_issues(
 LiteralSide = str
 
 
+def underlying_purchase_issues(underlying: UnderlyingExecution, option: OptionRow) -> list[str]:
+    if underlying.has_existing_position:
+        return [] if underlying.spot > 0 else ["آخرین قیمت دارایی پایه موجود نیست"]
+    if underlying.buy_blocked_reason:
+        return [underlying.buy_blocked_reason]
+    issues = order_side_issues("دارایی پایه", "Ask", underlying.ask, underlying.ask_volume)
+    if option.contract_size <= 0:
+        issues.append("اندازه قرارداد برای بررسی حجم خرید دارایی پایه مشخص نیست")
+    elif underlying.ask_volume < option.contract_size:
+        issues.append("حجم فروش معتبر دارایی پایه برای خرید حتی یک قرارداد کافی نیست")
+    return issues
+
+
+def underlying_capacity(underlying: UnderlyingExecution, option: OptionRow, option_capacity: float) -> float:
+    if underlying.has_existing_position:
+        return option_capacity
+    if underlying.buy_blocked_reason or underlying.ask <= 0 or option.contract_size <= 0:
+        return 0
+    return min(option_capacity, math.floor(underlying.ask_volume / option.contract_size))
+
+
 def analyze_covered_call(
     option: OptionRow,
     underlying: UnderlyingExecution,
@@ -201,15 +222,7 @@ def analyze_covered_call(
     max_profit = proceeds - break_even
     max_return = max_profit / break_even * 100 if break_even > 0 else math.nan
     maturity_factor = proceeds / break_even if break_even > 0 else 0
-    underlying_issues = (
-        []
-        if underlying.has_existing_position and underlying_reference > 0
-        else ["آخرین قیمت دارایی پایه موجود نیست"]
-        if underlying.has_existing_position
-        else order_side_issues(
-            "دارایی پایه", "Ask", underlying.ask, underlying.ask_volume
-        )
-    )
+    underlying_issues = underlying_purchase_issues(underlying, option)
     issues = [
         *underlying_issues,
         *order_side_issues("Call", "Bid", option.bid, option.bid_volume),
@@ -222,7 +235,7 @@ def analyze_covered_call(
         short_exercise_cost=option.strike_price * (FEES.option_exercise + settlement_tax),
         active_trading=not issues,
         inactive_reasons=issues,
-        executable_volume=option.bid_volume,
+        executable_volume=underlying_capacity(underlying, option, option.bid_volume),
         break_even=finite_or_none(break_even),
         max_return_percent=finite_or_none(max_return),
         ytm_percent=finite_or_none(
@@ -439,15 +452,7 @@ def analyze_conversion(
     profit = proceeds - investment
     return_percent = profit / investment * 100 if investment > 0 else math.nan
     maturity_factor = proceeds / investment if investment > 0 else 0
-    underlying_issues = (
-        []
-        if underlying.has_existing_position and underlying_reference > 0
-        else ["آخرین قیمت دارایی پایه موجود نیست"]
-        if underlying.has_existing_position
-        else order_side_issues(
-            "دارایی پایه", "Ask", underlying.ask, underlying.ask_volume
-        )
-    )
+    underlying_issues = underlying_purchase_issues(underlying, call)
     issues = [
         *underlying_issues,
         *order_side_issues(
@@ -468,7 +473,7 @@ def analyze_conversion(
         put_option_id=put.id,
         active_trading=not issues,
         inactive_reasons=issues,
-        executable_volume=min(call.bid_volume, put.ask_volume),
+        executable_volume=underlying_capacity(underlying, call, min(call.bid_volume, put.ask_volume)),
         net_investment=finite_or_none(investment),
         maturity_proceeds=finite_or_none(proceeds),
         profit=finite_or_none(profit),

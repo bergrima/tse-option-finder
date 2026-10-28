@@ -56,6 +56,7 @@ function makeOption(row: RawOption, market: Market, kind: 'C' | 'P') {
     underlying: underlyingFrom(row),
     underlyingInsCode: text(row.uaInsCode),
     market: market.name,
+    contractSize: numeric(row.contractSize),
     lastPrice,
     bid: numeric(row[`pMeDem_${kind}`] ?? row[`bidP_${kind}`]),
     bidVolume: numeric(row[`qTitMeDem_${kind}`] ?? row[`bidV_${kind}`]),

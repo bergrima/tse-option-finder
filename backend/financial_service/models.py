@@ -19,6 +19,7 @@ class ApiModel(BaseModel):
 
 
 class OptionRow(ApiModel):
+    contract_size: float = 0
     id: str
     ticker: str
     type: Literal["call", "put"]
@@ -41,6 +42,7 @@ class OptionRow(ApiModel):
 
 
 class UnderlyingExecution(ApiModel):
+    buy_blocked_reason: str = ""
     ask: float
     ask_volume: float
     spot: float

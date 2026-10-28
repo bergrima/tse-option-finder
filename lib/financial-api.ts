@@ -8,6 +8,7 @@ export type FinancialStrategy =
   | 'long-straddle';
 
 export type UnderlyingExecution = {
+  buyBlockedReason?: string;
   ask: number;
   askVolume: number;
   spot: number;

@@ -1,4 +1,5 @@
 export type OptionRow = {
+  contractSize?: number;
   id: string;
   ticker: string;
   type: 'call' | 'put';
@@ -26,6 +27,7 @@ export type OptionsApiResponse = {
 };
 
 export type UnderlyingOrderBook = {
+  buyBlockedReason?: string;
   insCode: string;
   ask: number;
   askVolume: number;
