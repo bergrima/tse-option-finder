@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AllStrategyOpportunities } from '@/components/all-strategy-opportunities';
+import type { FinancialStrategy } from '@/lib/financial-api';
 import {
   Activity,
   ArrowLeft,
@@ -79,6 +81,12 @@ type View =
   | 'conversion'
   | 'long-straddle'
   | 'marked';
+
+const OnlyActiveContext = createContext(false);
+
+function isStrategyView(view: View): view is FinancialStrategy {
+  return ['covered-call', 'bull-call-spread', 'bear-call-spread', 'conversion', 'long-straddle'].includes(view);
+}
 
 const LIVE_REFRESH_INTERVAL_MS = 1_000;
 
@@ -971,6 +979,8 @@ const longStraddleColumns = longStraddleColumn.columns([
 ]);
 
 export default function Home() {
+  const [onlyActive, setOnlyActive] = useState(false);
+  const [allSymbols, setAllSymbols] = useState(false);
   const [view, setView] = useState<View>('chain');
   const [markedCount, setMarkedCount] = useState(0);
   const [rows, setRows] = useState<OptionRow[]>([]);
@@ -1245,6 +1255,7 @@ export default function Home() {
   }
 
   return (
+    <OnlyActiveContext.Provider value={onlyActive}>
     <main className="min-h-screen bg-background text-foreground" dir="rtl">
       <header className="app-header">
         <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
@@ -1320,6 +1331,18 @@ export default function Home() {
         </div>
       </header>
 
+      {isStrategyView(view) && (
+        <div className="mx-auto flex max-w-[1680px] flex-wrap gap-6 px-6 pt-5 text-sm">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={onlyActive} onChange={(event) => setOnlyActive(event.target.checked)} />
+            نمایش فقط فعال‌ها
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input type="checkbox" checked={allSymbols} onChange={(event) => setAllSymbols(event.target.checked)} />
+            همه نمادها در یک لیست
+          </label>
+        </div>
+      )}
       {view === 'chain' ? (
         <section className="mx-auto max-w-[1680px] px-4 py-5 sm:px-6 sm:py-7">
           <div className="chain-toolbar">
@@ -1633,6 +1656,19 @@ export default function Home() {
           onOpenConversion={() => setView('conversion')}
           onOpenLongStraddle={() => setView('long-straddle')}
         />
+      ) : isStrategyView(view) && allSymbols ? (
+        <AllStrategyOpportunities
+          key={view}
+          rows={rows}
+          strategy={view}
+          onlyActive={onlyActive}
+          onBack={() => setView('strategies')}
+          onOpen={(symbol, maturity) => {
+            chooseUnderlying(symbol);
+            setSelectedMaturity(maturity);
+            setAllSymbols(false);
+          }}
+        />
       ) : view === 'covered-call' ? (
         <CoveredCallView
           rows={rows}
@@ -1712,6 +1748,7 @@ export default function Home() {
         <AllMarkedOpportunitiesView rows={rows} loading={loading} />
       )}
     </main>
+    </OnlyActiveContext.Provider>
   );
 }
 
@@ -2493,6 +2530,7 @@ function CoveredCallView({
   activeBook: UnderlyingOrderBook | null;
   bookError: string;
 }) {
+  const onlyActive = useContext(OnlyActiveContext);
   const [minimumYtm, setMinimumYtm] = useState('40');
   const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(
     null,
@@ -2668,18 +2706,19 @@ function CoveredCallView({
 
   const minimumYtmValue = Number.parseFloat(minimumYtm);
   const markedStrategyData = useMemo(
-    () => strategyData.filter((item) => item.marked),
-    [strategyData],
+    () => strategyData.filter((item) => item.marked && (!onlyActive || item.activeTrading)),
+    [strategyData, onlyActive],
   );
   const filteredStrategyData = useMemo(
     () =>
       strategyData.filter(
         (item) =>
           !item.marked &&
+          (!onlyActive || item.activeTrading) &&
           (!Number.isFinite(minimumYtmValue) ||
             item.ytmPercent >= minimumYtmValue),
       ),
-    [minimumYtmValue, strategyData],
+    [minimumYtmValue, strategyData, onlyActive],
   );
 
   const table = useTable({
@@ -3114,6 +3153,7 @@ function BullCallSpreadView({
   activeBook: UnderlyingOrderBook | null;
   bookError: string;
 }) {
+  const onlyActive = useContext(OnlyActiveContext);
   const isBear = direction === 'bear';
   const strategyKey: 'bear-call-spread' | 'bull-call-spread' = isBear
     ? 'bear-call-spread'
@@ -3327,21 +3367,21 @@ function BullCallSpreadView({
   const minimumYtmValue = Number.parseFloat(minimumYtm);
   const minimumRiskRewardValue = Number.parseFloat(minimumRiskReward);
   const markedStrategyData = useMemo(
-    () => strategyData.filter((item) => item.marked),
-    [strategyData],
+    () => strategyData.filter((item) => item.marked && (!onlyActive || item.activeTrading)),
+    [strategyData, onlyActive],
   );
   const filteredStrategyData = useMemo(
     () =>
       strategyData.filter(
         (item) =>
           !item.marked &&
-          (!onlyActiveLegs || item.activeTrading) &&
+          (!(onlyActiveLegs || onlyActive) || item.activeTrading) &&
           (!Number.isFinite(minimumYtmValue) ||
             item.ytmPercent >= minimumYtmValue) &&
           (!Number.isFinite(minimumRiskRewardValue) ||
             item.riskReward >= minimumRiskRewardValue),
       ),
-    [minimumRiskRewardValue, minimumYtmValue, onlyActiveLegs, strategyData],
+    [minimumRiskRewardValue, minimumYtmValue, onlyActiveLegs, strategyData, onlyActive],
   );
   const table = useTable({
     features: coveredCallFeatures,
@@ -3777,6 +3817,7 @@ function ConversionView({
   activeBook: UnderlyingOrderBook | null;
   bookError: string;
 }) {
+  const onlyActive = useContext(OnlyActiveContext);
   const [minimumYtm, setMinimumYtm] = useState('');
   const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(
     null,
@@ -3927,18 +3968,19 @@ function ConversionView({
 
   const minimumYtmValue = Number.parseFloat(minimumYtm);
   const markedStrategyData = useMemo(
-    () => strategyData.filter((item) => item.marked),
-    [strategyData],
+    () => strategyData.filter((item) => item.marked && (!onlyActive || item.activeTrading)),
+    [strategyData, onlyActive],
   );
   const filteredStrategyData = useMemo(
     () =>
       strategyData.filter(
         (item) =>
           !item.marked &&
+          (!onlyActive || item.activeTrading) &&
           (!Number.isFinite(minimumYtmValue) ||
             item.ytmPercent >= minimumYtmValue),
       ),
-    [minimumYtmValue, strategyData],
+    [minimumYtmValue, strategyData, onlyActive],
   );
   const table = useTable({
     features: coveredCallFeatures,
@@ -4241,6 +4283,7 @@ function LongStraddleView({
   onRetry: () => void;
   activeBook: UnderlyingOrderBook | null;
 }) {
+  const onlyActive = useContext(OnlyActiveContext);
   const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(
     null,
   );
@@ -4378,12 +4421,12 @@ function LongStraddleView({
   ]);
 
   const markedStrategyData = useMemo(
-    () => strategyData.filter((item) => item.marked),
-    [strategyData],
+    () => strategyData.filter((item) => item.marked && (!onlyActive || item.activeTrading)),
+    [strategyData, onlyActive],
   );
   const regularStrategyData = useMemo(
-    () => strategyData.filter((item) => !item.marked),
-    [strategyData],
+    () => strategyData.filter((item) => !item.marked && (!onlyActive || item.activeTrading)),
+    [strategyData, onlyActive],
   );
   const table = useTable({
     features: coveredCallFeatures,
