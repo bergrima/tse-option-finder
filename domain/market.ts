@@ -34,6 +34,12 @@ export type UnderlyingOrderBook = {
   marketTime: number;
   fetchedAt: string;
   isEtf: boolean;
+  assetKind:
+    | 'stock'
+    | 'equity-etf'
+    | 'mixed-etf'
+    | 'fixed-income-etf'
+    | 'commodity-etf';
   assetType: string;
 };
 

@@ -10,6 +10,7 @@ from financial_service.domain import (
     analyze_covered_call,
     analyze_long_straddle,
     annualized_return,
+    asset_fees,
     black_scholes_call,
     historical_volatility,
 )
@@ -61,8 +62,20 @@ class FinancialDomainTests(unittest.TestCase):
             ask=10_000,
             ask_volume=10_000,
             spot=10_000,
-            is_etf=False,
+            asset_kind="stock",
         )
+
+    def test_asset_kind_selects_the_correct_buy_fee_and_tax(self) -> None:
+        expected = {
+            "stock": (0.003712, 0.005),
+            "equity-etf": (0.00232, 0),
+            "mixed-etf": (0.001215, 0),
+            "fixed-income-etf": (0.000375, 0),
+            "commodity-etf": (0.0012, 0),
+        }
+        for asset_kind, fees in expected.items():
+            with self.subTest(asset_kind=asset_kind):
+                self.assertEqual(asset_fees(asset_kind), fees)
 
     def test_covered_call_returns_finite_metrics(self) -> None:
         result = analyze_covered_call(
@@ -85,7 +98,7 @@ class FinancialDomainTests(unittest.TestCase):
             ask=0,
             ask_volume=0,
             spot=10_000,
-            is_etf=False,
+            asset_kind="stock",
             has_existing_position=True,
         )
         result = analyze_covered_call(
@@ -224,7 +237,7 @@ class FinancialDomainTests(unittest.TestCase):
             ask=10_000,
             ask_volume=10_000,
             spot=10_000,
-            is_etf=True,
+            asset_kind="equity-etf",
         )
         call = option(
             option_id="call-etf",
@@ -257,7 +270,7 @@ class FinancialDomainTests(unittest.TestCase):
             ask=0,
             ask_volume=0,
             spot=0,
-            is_etf=False,
+            asset_kind="stock",
         )
         result = analyze_conversion(
             option(
@@ -316,7 +329,7 @@ class FinancialDomainTests(unittest.TestCase):
             ask=0,
             ask_volume=0,
             spot=10_000,
-            is_etf=False,
+            asset_kind="stock",
             has_existing_position=True,
         )
         call = option(

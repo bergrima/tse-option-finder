@@ -19,7 +19,7 @@ export function useFinancialAnalysis(request: FinancialAnalysisRequest | null) {
         maturityKey: request.maturityKey,
         underlying: request.options[0]?.underlying ?? '',
         optionIds: request.options.map((option) => option.id).sort(),
-        isEtf: request.underlying.isEtf,
+        assetKind: request.underlying.assetKind,
         hasExistingPosition: request.underlying.hasExistingPosition ?? false,
         pricing: request.pricing ?? null,
       })

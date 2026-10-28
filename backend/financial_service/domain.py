@@ -20,6 +20,12 @@ class FeeSchedule:
     stock_sell: float = 0.0088
     equity_etf_buy: float = 0.00232
     equity_etf_sell: float = 0.002375
+    mixed_etf_buy: float = 0.001215
+    mixed_etf_sell: float = 0.0013225
+    fixed_income_etf_buy: float = 0.000375
+    fixed_income_etf_sell: float = 0.000375
+    commodity_etf_buy: float = 0.0012
+    commodity_etf_sell: float = 0.0012
     option_buy_tse: float = 0.00103
     option_sell_tse: float = 0.00103
     option_buy_ifb: float = 0.00102
@@ -76,10 +82,17 @@ def annualized_return(maturity_factor: float, days_to_maturity: float) -> float:
     return math.expm1(annualized_log) * 100
 
 
-def asset_fees(is_etf: bool) -> tuple[float, float]:
+def asset_fees(asset_kind: str) -> tuple[float, float]:
+    buy_fees = {
+        "stock": FEES.stock_buy,
+        "equity-etf": FEES.equity_etf_buy,
+        "mixed-etf": FEES.mixed_etf_buy,
+        "fixed-income-etf": FEES.fixed_income_etf_buy,
+        "commodity-etf": FEES.commodity_etf_buy,
+    }
     return (
-        FEES.equity_etf_buy if is_etf else FEES.stock_buy,
-        0 if is_etf else FEES.stock_settlement_tax,
+        buy_fees[asset_kind],
+        FEES.stock_settlement_tax if asset_kind == "stock" else 0,
     )
 
 
@@ -169,7 +182,7 @@ def analyze_covered_call(
     underlying: UnderlyingExecution,
     pricing: PricingAssumptions | None,
 ) -> AnalysisItem:
-    buy_fee, settlement_tax = asset_fees(underlying.is_etf)
+    buy_fee, settlement_tax = asset_fees(underlying.asset_kind)
     underlying_reference = (
         underlying.spot if underlying.has_existing_position else underlying.ask
     )
@@ -235,7 +248,7 @@ def analyze_bull_call_spread(
     underlying: UnderlyingExecution,
     pricing: PricingAssumptions | None,
 ) -> AnalysisItem:
-    _, settlement_tax = asset_fees(underlying.is_etf)
+    _, settlement_tax = asset_fees(underlying.asset_kind)
     long_cost = long_call.ask * (1 + option_buy_fee(long_call))
     short_credit = short_call.bid * (1 - option_sell_fee(short_call))
     net_debit = long_cost - short_credit
@@ -311,7 +324,7 @@ def analyze_bear_call_spread(
     pricing: PricingAssumptions | None,
 ) -> AnalysisItem:
     """Analyze a short lower-strike call hedged by a long higher-strike call."""
-    _, settlement_tax = asset_fees(underlying.is_etf)
+    _, settlement_tax = asset_fees(underlying.asset_kind)
     short_credit = short_call.bid * (1 - option_sell_fee(short_call))
     long_cost = long_call.ask * (1 + option_buy_fee(long_call))
     net_credit = short_credit - long_cost
@@ -387,7 +400,7 @@ def analyze_conversion(
     put: OptionRow,
     underlying: UnderlyingExecution,
 ) -> AnalysisItem:
-    buy_fee, settlement_tax = asset_fees(underlying.is_etf)
+    buy_fee, settlement_tax = asset_fees(underlying.asset_kind)
     underlying_reference = (
         underlying.spot if underlying.has_existing_position else underlying.ask
     )

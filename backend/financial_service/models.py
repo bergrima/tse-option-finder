@@ -44,7 +44,13 @@ class UnderlyingExecution(ApiModel):
     ask: float
     ask_volume: float
     spot: float
-    is_etf: bool
+    asset_kind: Literal[
+        "stock",
+        "equity-etf",
+        "mixed-etf",
+        "fixed-income-etf",
+        "commodity-etf",
+    ]
     has_existing_position: bool = False
 
 

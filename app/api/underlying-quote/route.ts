@@ -1,14 +1,67 @@
 import { fetchTsetmcJson } from '@/lib/tsetmc-api';
 
 const ASSET_TYPE_TTL_MS = 24 * 60 * 60 * 1000;
+type AssetKind =
+  | 'stock'
+  | 'equity-etf'
+  | 'mixed-etf'
+  | 'fixed-income-etf'
+  | 'commodity-etf';
+
 const assetTypeCache = new Map<
   string,
-  { isEtf: boolean; assetType: string; expiresAt: number }
+  {
+    isEtf: boolean;
+    assetKind: AssetKind;
+    assetType: string;
+    expiresAt: number;
+  }
 >();
 
 function numeric(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function normalizeDescription(value: string): string {
+  return value
+    .replaceAll('ي', 'ی')
+    .replaceAll('ك', 'ک')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function classifyAsset(
+  isEtf: boolean,
+  description: string,
+): { assetKind: AssetKind; assetType: string } {
+  if (!isEtf) return { assetKind: 'stock', assetType: 'سهام' };
+
+  if (description.includes('درآمد ثابت')) {
+    return {
+      assetKind: 'fixed-income-etf',
+      assetType: 'صندوق ETF درآمد ثابت',
+    };
+  }
+  if (description.includes('مختلط')) {
+    return { assetKind: 'mixed-etf', assetType: 'صندوق ETF مختلط' };
+  }
+  if (
+    ['کالایی', 'طلا', 'زعفران', 'سکه', 'شمش'].some((term) =>
+      description.includes(term),
+    )
+  ) {
+    return { assetKind: 'commodity-etf', assetType: 'صندوق ETF کالایی' };
+  }
+  if (
+    ['سهام', 'اهرمی', 'بخشی', 'شاخصی'].some((term) =>
+      description.includes(term),
+    )
+  ) {
+    return { assetKind: 'equity-etf', assetType: 'صندوق ETF سهامی' };
+  }
+
+  throw new Error('نوع دقیق صندوق دارایی پایه قابل تشخیص نیست.');
 }
 
 async function getAssetType(insCode: string, signal: AbortSignal) {
@@ -20,6 +73,9 @@ async function getAssetType(insCode: string, signal: AbortSignal) {
       cgrValCotTitle?: string;
       sector?: { lSecVal?: string };
       etfIssuedUnit?: number;
+      faraDesc?: string;
+      lVal30?: string;
+      lVal18AFC?: string;
     };
   }>({
     directPath: `Instrument/GetInstrumentInfo/${insCode}`,
@@ -27,12 +83,15 @@ async function getAssetType(insCode: string, signal: AbortSignal) {
     signal,
   });
   const info = payload.instrumentInfo;
-  const description = `${info?.cgrValCotTitle ?? ''} ${info?.sector?.lSecVal ?? ''}`;
+  const description = normalizeDescription(
+    `${info?.cgrValCotTitle ?? ''} ${info?.sector?.lSecVal ?? ''} ${info?.faraDesc ?? ''} ${info?.lVal30 ?? ''} ${info?.lVal18AFC ?? ''}`,
+  );
   const isEtf =
     numeric(info?.etfIssuedUnit) > 0 || description.includes('صندوق');
+  const classification = classifyAsset(isEtf, description);
   const result = {
     isEtf,
-    assetType: isEtf ? 'صندوق قابل معامله' : 'سهام',
+    ...classification,
     expiresAt: Date.now() + ASSET_TYPE_TTL_MS,
   };
   assetTypeCache.set(insCode, result);
@@ -81,6 +140,7 @@ export async function GET(request: Request) {
         yesterday: numeric(closing.priceYesterday),
         marketTime: numeric(closing.hEven ?? closing.lastHEven),
         isEtf: assetType.isEtf,
+        assetKind: assetType.assetKind,
         assetType: assetType.assetType,
         fetchedAt: new Date().toISOString(),
       },

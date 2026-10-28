@@ -1899,7 +1899,7 @@ async function recalculateMarkedOpportunity(
     ask: activeBook.ask,
     askVolume: activeBook.askVolume,
     spot,
-    isEtf: activeBook.isEtf,
+    assetKind: activeBook.assetKind,
     hasExistingPosition:
       (item.strategy === 'covered-call' || item.strategy === 'conversion') &&
       item.hasExistingUnderlying === true,
@@ -2540,7 +2540,7 @@ function CoveredCallView({
       ask: purchaseAsk,
       askVolume: purchaseAskVolume,
       spot: underlyingLast,
-      isEtf: activeBook.isEtf,
+      assetKind: activeBook.assetKind,
       hasExistingPosition: hasExistingUnderlying,
     };
     const pricing: PricingAssumptions | undefined = hasBlackScholesInputs
@@ -3172,7 +3172,7 @@ function BullCallSpreadView({
         ask: activeBook.ask,
         askVolume: activeBook.askVolume,
         spot,
-        isEtf: activeBook.isEtf,
+        assetKind: activeBook.assetKind,
       },
       pricing,
     };
@@ -3804,7 +3804,7 @@ function ConversionView({
       ask: purchaseAsk,
       askVolume: purchaseAskVolume,
       spot: underlyingLast,
-      isEtf: activeBook.isEtf,
+      assetKind: activeBook.assetKind,
       hasExistingPosition: hasExistingUnderlying,
     };
     return {
@@ -4263,7 +4263,7 @@ function LongStraddleView({
         ask: activeBook.ask,
         askVolume: activeBook.askVolume,
         spot: spotPrice,
-        isEtf: activeBook.isEtf,
+        assetKind: activeBook.assetKind,
       },
     };
   }, [activeBook, selectedMaturity, selectedRows, spotPrice]);

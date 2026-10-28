@@ -11,9 +11,16 @@ export type UnderlyingExecution = {
   ask: number;
   askVolume: number;
   spot: number;
-  isEtf: boolean;
+  assetKind: AssetKind;
   hasExistingPosition?: boolean;
 };
+
+export type AssetKind =
+  | 'stock'
+  | 'equity-etf'
+  | 'mixed-etf'
+  | 'fixed-income-etf'
+  | 'commodity-etf';
 
 export type PricingAssumptions = {
   riskFreeRate: number;
