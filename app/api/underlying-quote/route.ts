@@ -1,13 +1,24 @@
 import { fetchTsetmcJson } from '@/lib/tsetmc-api';
 import { executableUnderlyingQuote } from '@/lib/underlying-execution';
+import { normalizePersian } from '@/lib/format';
 
 const ASSET_TYPE_TTL_MS = 24 * 60 * 60 * 1000;
+const fundCodeCache = new Map<string, { insCode: string; expiresAt: number }>();
 type AssetKind =
   | 'stock'
   | 'equity-etf'
   | 'mixed-etf'
   | 'fixed-income-etf'
   | 'commodity-etf';
+type InstrumentInfo = {
+  cgrValCotTitle?: string;
+  sector?: { lSecVal?: string };
+  etfIssuedUnit?: number;
+  faraDesc?: string;
+  lVal30?: string;
+  lVal18AFC?: string;
+  staticThreshold?: { dEven?: number | string; psGelStaMin?: number; psGelStaMax?: number };
+};
 
 const assetTypeCache = new Map<
   string,
@@ -25,9 +36,7 @@ function numeric(value: unknown): number {
 }
 
 function normalizeDescription(value: string): string {
-  return value
-    .replaceAll('ي', 'ی')
-    .replaceAll('ك', 'ک')
+  return normalizePersian(value)
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -65,25 +74,9 @@ function classifyAsset(
   throw new Error('نوع دقیق صندوق دارایی پایه قابل تشخیص نیست.');
 }
 
-async function getAssetType(insCode: string, signal: AbortSignal) {
+function getAssetType(insCode: string, info: InstrumentInfo | undefined) {
   const cached = assetTypeCache.get(insCode);
   if (cached && cached.expiresAt > Date.now()) return cached;
-
-  const payload = await fetchTsetmcJson<{
-    instrumentInfo?: {
-      cgrValCotTitle?: string;
-      sector?: { lSecVal?: string };
-      etfIssuedUnit?: number;
-      faraDesc?: string;
-      lVal30?: string;
-      lVal18AFC?: string;
-    };
-  }>({
-    directPath: `Instrument/GetInstrumentInfo/${insCode}`,
-    proxyPath: `instrument-info/${insCode}`,
-    signal,
-  });
-  const info = payload.instrumentInfo;
   if (!info?.lVal30 || !info.sector?.lSecVal) {
     throw new Error('مشخصات معتبر نوع دارایی پایه در دسترس نیست.');
   }
@@ -105,9 +98,35 @@ async function getAssetType(insCode: string, signal: AbortSignal) {
   return result;
 }
 
+async function findFundCode(fundSymbol: string, signal: AbortSignal) {
+  const key = normalizeDescription(fundSymbol).replace(/[\s\u200c]/g, '');
+  const cached = fundCodeCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.insCode;
+
+  const query = encodeURIComponent(key);
+  const { instrumentSearch } = await fetchTsetmcJson<{
+    instrumentSearch?: { lVal18AFC?: string; insCode?: string }[];
+  }>({
+    directPath: `Instrument/GetInstrumentSearch/${query}`,
+    proxyPath: `instrument-search/${query}`,
+    signal,
+  });
+  const codes = new Set((instrumentSearch ?? []).flatMap(({ lVal18AFC, insCode }) =>
+    lVal18AFC && normalizeDescription(lVal18AFC).replace(/[\s\u200c]/g, '') === key &&
+    typeof insCode === 'string' && /^\d{10,20}$/.test(insCode) ? [insCode] : [],
+  ));
+  if (codes.size !== 1) return null;
+  const [insCode] = codes;
+  fundCodeCache.set(key, { insCode, expiresAt: Date.now() + ASSET_TYPE_TTL_MS });
+  return insCode;
+}
+
 export async function GET(request: Request) {
-  const insCode = new URL(request.url).searchParams.get('insCode') ?? '';
-  if (!/^\d{10,20}$/.test(insCode)) {
+  const fetchedAt = new Date().toISOString();
+  const params = new URL(request.url).searchParams;
+  const requestedCode = params.get('insCode') ?? '';
+  const fundSymbol = params.get('fundSymbol')?.trim();
+  if (fundSymbol ? !/^[\p{L}\p{N}\s\u200c]{1,40}$/u.test(fundSymbol) : !/^\d{10,20}$/.test(requestedCode)) {
     return Response.json(
       { error: 'شناسه دارایی پایه نامعتبر است.' },
       { status: 400 },
@@ -117,7 +136,10 @@ export async function GET(request: Request) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
-    const [limitsPayload, closingPayload, assetType, infoPayload] = await Promise.all([
+    const insCode = fundSymbol ? await findFundCode(fundSymbol, controller.signal) : requestedCode;
+    if (!insCode) return Response.json({ error: 'نماد دقیق صندوق در بازار پیدا نشد.' }, { status: 404 });
+
+    const [limitsPayload, closingPayload, infoPayload] = await Promise.all([
       fetchTsetmcJson<{ bestLimits?: Array<Record<string, unknown>> }>({
         directPath: `BestLimits/${insCode}`,
         proxyPath: `best-limits/${insCode}`,
@@ -128,18 +150,22 @@ export async function GET(request: Request) {
         proxyPath: `closing-price/${insCode}`,
         signal: controller.signal,
       }),
-      getAssetType(insCode, controller.signal),
-      fetchTsetmcJson<{ instrumentInfo?: { staticThreshold?: { psGelStaMin?: number; psGelStaMax?: number } } }>({
+      fetchTsetmcJson<{ instrumentInfo?: InstrumentInfo }>({
         directPath: `Instrument/GetInstrumentInfo/${insCode}`,
         proxyPath: `instrument-info/${insCode}`,
         signal: controller.signal,
       }),
     ]);
+    const assetType = getAssetType(insCode, infoPayload.instrumentInfo);
+    if (fundSymbol && assetType.assetKind !== 'fixed-income-etf') {
+      return Response.json({ error: 'این نماد به صندوق درآمد ثابت قابل معامله تعلق ندارد.' }, { status: 422 });
+    }
     const closing = closingPayload.closingPriceInfo;
     if (!closing || numeric(closing.pDrCotVal) <= 0) {
       throw new Error('آخرین قیمت دارایی پایه در دسترس نیست.');
     }
     const state = closing.instrumentState as { cEtaval?: string } | undefined;
+    const marketDate = closing.dEven;
     const execution = executableUnderlyingQuote(
       limitsPayload.bestLimits ?? [],
       numeric(infoPayload.instrumentInfo?.staticThreshold?.psGelStaMin),
@@ -150,13 +176,20 @@ export async function GET(request: Request) {
     return Response.json(
       {
         ...execution,
+        insCode,
+        ...(fundSymbol ? { fundSymbol } : {}),
+        marketDate: typeof marketDate === 'number' || typeof marketDate === 'string'
+          ? String(marketDate)
+          : '',
+        thresholdDate: String(infoPayload.instrumentInfo?.staticThreshold?.dEven ?? ''),
+        closingPrice: numeric(closing.pClosing),
         last: numeric(closing.pDrCotVal),
         yesterday: numeric(closing.priceYesterday),
         marketTime: numeric(closing.hEven ?? closing.lastHEven),
         isEtf: assetType.isEtf,
         assetKind: assetType.assetKind,
         assetType: assetType.assetType,
-        fetchedAt: new Date().toISOString(),
+        fetchedAt,
       },
       { headers: { 'Cache-Control': 'no-store, max-age=0' } },
     );

@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Option Finder – Rivas",
+  "version": "1.1.2",
+  "description": "Prepare option order drafts in Rivas for manual review and submission.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://rivas.irfarabi.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["option-finder.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://rivas.irfarabi.com/*"],
+      "js": ["rivas.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

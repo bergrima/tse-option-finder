@@ -1,4 +1,5 @@
 export type OptionRow = {
+  quoteFetchedAt?: string;
   contractSize?: number;
   id: string;
   ticker: string;
@@ -18,6 +19,7 @@ export type OptionRow = {
   openInterest: number;
   volume: number;
   underlyingLast: number;
+  underlyingClosingPrice?: number;
   underlyingYesterday: number;
 };
 
@@ -27,8 +29,20 @@ export type OptionsApiResponse = {
 };
 
 export type UnderlyingOrderBook = {
+  tradingActive?: boolean;
+  buyQueue?: boolean;
+  sellQueue?: boolean;
+  bid?: number;
+  bidVolume?: number;
+  sellBlockedReason?: string;
+  marketDate?: string;
+  thresholdDate?: string;
+  closingPrice?: number;
+  minimumPrice?: number;
+  maximumPrice?: number;
   buyBlockedReason?: string;
   insCode: string;
+  fundSymbol?: string;
   ask: number;
   askVolume: number;
   last: number;

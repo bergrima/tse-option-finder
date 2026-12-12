@@ -18,7 +18,16 @@ export function executableUnderlyingQuote(orders: Order[], minimum: number, maxi
   else if (buyQueue) buyBlockedReason = 'دارایی پایه صف خرید است؛ سفارش فروش داخل دامنه مجاز وجود ندارد';
   else if (asks.length === 0) buyBlockedReason = 'سفارش فروش معتبر دارایی پایه داخل دامنه مجاز وجود ندارد';
   const ask = buyBlockedReason ? 0 : number(asks[0].pMeOf);
+  let sellBlockedReason = '';
+  if (!validRange) sellBlockedReason = 'دامنه مجاز قیمت دارایی پایه در دسترس نیست';
+  else if (state.trim() !== 'A') sellBlockedReason = 'وضعیت دارایی پایه برای معامله پیوسته مجاز نیست';
+  else if (bids.length === 0) sellBlockedReason = 'سفارش خرید معتبر دارایی پایه داخل دامنه مجاز وجود ندارد';
+  const bid = sellBlockedReason ? 0 : number(bids[0].pMeDem);
   return {
+    tradingActive: state.trim() === 'A',
+    bid,
+    bidVolume: bid > 0 ? bids.filter(order => number(order.pMeDem) === bid).reduce((sum, order) => sum + number(order.qTitMeDem), 0) : 0,
+    sellBlockedReason,
     ask,
     askVolume: ask > 0 ? asks.filter(order => number(order.pMeOf) === ask).reduce((sum, order) => sum + number(order.qTitMeOf), 0) : 0,
     buyBlockedReason,

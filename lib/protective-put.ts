@@ -1,0 +1,127 @@
+import { getMaturityKey, type OptionRow, type UnderlyingOrderBook } from '@/domain/market';
+import type { AssetKind } from '@/lib/financial-api';
+import fees from '@/backend/financial_service/fees.json';
+
+export const PROTECTIVE_PUT_FEES = {
+  optionBuyTse: fees.option_buy_tse,
+  optionBuyIfb: fees.option_buy_ifb,
+  exercise: fees.option_exercise,
+  stockTransferTax: fees.stock_settlement_tax,
+  assetBuy: {
+    stock: fees.stock_buy,
+    'equity-etf': fees.equity_etf_buy,
+    'mixed-etf': fees.mixed_etf_buy,
+    'fixed-income-etf': fees.fixed_income_etf_buy,
+    'commodity-etf': fees.commodity_etf_buy,
+  } satisfies Record<AssetKind, number>,
+} as const;
+
+// قراردادهای اختیار سهام در این استراتژی همیشه معادل ۱۰۰۰ سهم هستند.
+// مقدار contractSize خوراک بازار در بعضی پاسخ‌ها صفر/خالی یا با واحد ناسازگار است.
+export const PROTECTIVE_PUT_CONTRACT_SIZE = 1_000;
+
+type ProtectivePutInput = {
+  ownsUnderlying: boolean;
+  ownedCostBasis?: number;
+  assetVolume: number;
+  spot: number;
+  assetKind: AssetKind;
+  underlyingBook?: Pick<UnderlyingOrderBook, 'tradingActive' | 'buyQueue' | 'sellQueue'> | null;
+};
+
+export type ProtectivePutResult = {
+  id: string;
+  option: OptionRow;
+  maturityKey: string;
+  costBasis: number;
+  contractsRequired: number;
+  insuredVolume: number;
+  premiumPerShare: number;
+  premiumToSpotPercent: number;
+  totalPremium: number;
+  netExerciseProceedsPerShare: number;
+  breakEven: number;
+  maxLoss: number;
+  breakEvenDistancePercent: number;
+  maxLossDistancePercent: number;
+  activeTrading: boolean;
+  inactiveReasons: string[];
+};
+
+export function assetBuyFee(assetKind: AssetKind) {
+  return PROTECTIVE_PUT_FEES.assetBuy[assetKind];
+}
+
+export function nearestProtectivePuts(rows: OptionRow[], spot: number) {
+  if (!(spot > 0)) return [];
+  const byMaturity = new Map<string, OptionRow[]>();
+  for (const row of rows) {
+    if (row.type !== 'put') continue;
+    const key = getMaturityKey(row);
+    const group = byMaturity.get(key) ?? [];
+    group.push(row);
+    byMaturity.set(key, group);
+  }
+  return [...byMaturity.values()].flatMap((group) => {
+    const below = group
+      .filter((row) => row.strikePrice < spot)
+      .sort((a, b) => b.strikePrice - a.strikePrice)
+      .slice(0, 2);
+    const above = group
+      .filter((row) => row.strikePrice > spot)
+      .sort((a, b) => a.strikePrice - b.strikePrice)
+      .slice(0, 2);
+    return [...below, ...above].sort((a, b) => a.strikePrice - b.strikePrice);
+  });
+}
+
+export function analyzeProtectivePut(option: OptionRow, input: ProtectivePutInput): ProtectivePutResult {
+  const contractSize = PROTECTIVE_PUT_CONTRACT_SIZE;
+  const contractsRequired = Math.ceil(input.assetVolume / contractSize);
+  const insuredVolume = contractsRequired * contractSize;
+  const costBasis = input.ownsUnderlying
+    ? input.ownedCostBasis ?? Number.NaN
+    : input.spot * (1 + assetBuyFee(input.assetKind));
+  const optionFee = option.market === 'فرابورس'
+    ? PROTECTIVE_PUT_FEES.optionBuyIfb
+    : PROTECTIVE_PUT_FEES.optionBuyTse;
+  const premiumPerShare = option.ask * (1 + optionFee);
+  const totalPremium = premiumPerShare * insuredVolume;
+  const transferTax = input.assetKind === 'stock' ? PROTECTIVE_PUT_FEES.stockTransferTax : 0;
+  const netExerciseProceedsPerShare = option.strikePrice * (1 - PROTECTIVE_PUT_FEES.exercise - transferTax);
+  const premiumAllocatedPerOwnedShare = input.assetVolume > 0 ? totalPremium / input.assetVolume : Number.NaN;
+  const breakEven = costBasis + premiumAllocatedPerOwnedShare;
+  const maxLoss = Math.max((breakEven - netExerciseProceedsPerShare) * input.assetVolume, 0);
+  const inactiveReasons: string[] = [];
+  if (!input.underlyingBook) inactiveReasons.push('وضعیت معاملات دارایی پایه در دسترس نیست');
+  else if (input.underlyingBook.tradingActive !== true) inactiveReasons.push('معاملات دارایی پایه فعال نیست');
+  if (!(option.ask > 0)) inactiveReasons.push('قیمت عرضه Put موجود نیست');
+  if (!(option.askVolume > 0)) inactiveReasons.push('حجم عرضه Put صفر است');
+  if (!(option.volume > 0)) inactiveReasons.push('حجم معاملات Put صفر است');
+  if (input.assetVolume > 0 && input.assetVolume % contractSize !== 0) {
+    inactiveReasons.push('حجم دارایی باید مضربی از اندازه قرارداد Put باشد');
+  }
+  if (contractsRequired > option.askVolume) inactiveReasons.push('حجم عرضه Put برای پوشش این تعداد سهم کافی نیست');
+  if (!(input.assetVolume > 0)) inactiveReasons.push('حجم دارایی معتبر نیست');
+  if (!(costBasis > 0)) inactiveReasons.push('بهای تمام‌شده معتبر نیست');
+  return {
+    id: option.id,
+    option,
+    maturityKey: getMaturityKey(option),
+    costBasis,
+    contractsRequired,
+    insuredVolume,
+    premiumPerShare,
+    premiumToSpotPercent: input.spot > 0 ? premiumPerShare / input.spot * 100 : Number.NaN,
+    totalPremium,
+    netExerciseProceedsPerShare,
+    breakEven,
+    maxLoss,
+    breakEvenDistancePercent: input.spot > 0 ? (breakEven - input.spot) / input.spot * 100 : Number.NaN,
+    maxLossDistancePercent: input.spot > 0 ? (option.strikePrice - input.spot) / input.spot * 100 : Number.NaN,
+    activeTrading: inactiveReasons.length === 0,
+    inactiveReasons,
+  };
+}
+
+

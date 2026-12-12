@@ -54,26 +54,23 @@ class UnderlyingExecution(ApiModel):
         "commodity-etf",
     ]
     has_existing_position: bool = False
-
-
-class PricingAssumptions(ApiModel):
-    risk_free_rate: float
-    volatility: float
-    dividend_yield: float
+    owned_cost_basis: float | None = Field(default=None, ge=0)
+    cash_margin_required: bool = False
+    margin_reference_price: float | None = Field(default=None, gt=0)
+    owned_underlying_units: float | None = Field(default=None, ge=0)
 
 
 class AnalyzeRequest(ApiModel):
     strategy: Literal[
         "covered-call",
         "bull-call-spread",
-        "bear-call-spread",
         "conversion",
-        "long-straddle",
     ]
     options: list[OptionRow]
     maturity_key: str
     underlying: UnderlyingExecution
-    pricing: PricingAssumptions | None = None
+    conversion_call_contracts: int = Field(default=1, ge=1)
+    conversion_put_contracts: int = Field(default=1, ge=1)
 
 
 class AnalysisItem(ApiModel):
@@ -95,15 +92,35 @@ class AnalysisItem(ApiModel):
     hedge_percent: float | None = None
     distance_to_max_profit_percent: float | None = None
     risk_reward: float | None = None
-    black_scholes_price: float | None = None
+    underlying_reference_price: float | None = None
     net_investment: float | None = None
     maturity_proceeds: float | None = None
     profit: float | None = None
     return_percent: float | None = None
-    lower_break_even: float | None = None
-    upper_break_even: float | None = None
-    total_premium: float | None = None
-    downside_max_profit: float | None = None
+    initial_margin: float | None = None
+    margin_cash_top_up: float | None = None
+    capital_required: float | None = None
+    profit_per_contract: float | None = None
+    return_on_committed_capital_percent: float | None = None
+    ytm_on_committed_capital_percent: float | None = None
+    cash_margin_required: bool | None = None
+    call_contracts: int | None = None
+    put_contracts: int | None = None
+    covered_underlying_units: float | None = None
+    extra_put_contracts: int | None = None
+    extra_put_units: float | None = None
+    extra_put_entry_cost: float | None = None
+    minimum_profit: float | None = None
+    maximum_extra_put_profit: float | None = None
+    maximum_profit: float | None = None
+    minimum_return_percent: float | None = None
+    minimum_ytm_percent: float | None = None
+    call_executable_volume: float | None = None
+    put_executable_volume: float | None = None
+    underlying_buy_fee_rate: float | None = None
+    settlement_fee_rate: float | None = None
+    total_net_investment: float | None = None
+    guaranteed_maturity_proceeds: float | None = None
 
 
 class AnalyzeResponse(ApiModel):
@@ -113,18 +130,3 @@ class AnalyzeResponse(ApiModel):
 class HealthResponse(ApiModel):
     status: Literal["ok"] = "ok"
     service: str = Field(default="option-finder-financial")
-
-
-class PriceObservation(ApiModel):
-    closing: float
-    previous: float
-
-
-class HistoricalVolatilityRequest(ApiModel):
-    observations: list[PriceObservation]
-    trading_days_per_year: int = 252
-
-
-class HistoricalVolatilityResponse(ApiModel):
-    volatility_percent: float
-    observations: int

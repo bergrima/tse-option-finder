@@ -21,7 +21,10 @@ export function useFinancialAnalysis(request: FinancialAnalysisRequest | null) {
         optionIds: request.options.map((option) => option.id).sort(),
         assetKind: request.underlying.assetKind,
         hasExistingPosition: request.underlying.hasExistingPosition ?? false,
-        pricing: request.pricing ?? null,
+        ownedCostBasis: request.underlying.ownedCostBasis ?? null,
+        ownedUnderlyingUnits: request.underlying.ownedUnderlyingUnits ?? null,
+        conversionCallContracts: request.conversionCallContracts ?? 1,
+        conversionPutContracts: request.conversionPutContracts ?? 1,
       })
     : '';
 

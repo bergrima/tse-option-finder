@@ -1,19 +1,19 @@
 import asyncio
 import re
+from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi import HTTPException
 
-from .domain import analyze, historical_volatility
+from .domain import analyze
 from .models import (
     AnalyzeRequest,
     AnalyzeResponse,
     HealthResponse,
-    HistoricalVolatilityRequest,
-    HistoricalVolatilityResponse,
 )
 from .tsetmc import TsetmcFetchError, fetch_tsetmc_json
 
@@ -78,10 +78,23 @@ async def instrument_info(ins_code: str) -> Any:
     )
 
 
-@app.get("/market/history/{ins_code}")
-async def price_history(ins_code: str) -> Any:
+@app.get("/market/instrument-search/{symbol}")
+async def instrument_search(symbol: str) -> Any:
+    if not re.fullmatch(r"[\w\s\u200c]{1,40}", symbol):
+        raise HTTPException(status_code=400, detail="نماد صندوق نامعتبر است.")
+    return await market_payload(f"Instrument/GetInstrumentSearch/{quote(symbol, safe='')}")
+
+
+@app.get("/market/closing-price/{ins_code}/{day}")
+async def daily_closing_price(ins_code: str, day: str) -> Any:
+    if not re.fullmatch(r"[0-9]{8}", day):
+        raise HTTPException(status_code=400, detail="تاریخ قیمت پایانی نامعتبر است.")
+    try:
+        datetime.strptime(day, "%Y%m%d")
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail="تاریخ قیمت پایانی نامعتبر است.") from error
     return await market_payload(
-        f"ClosingPrice/GetClosingPriceDailyList/{validate_ins_code(ins_code)}/0"
+        f"ClosingPrice/GetClosingPriceDaily/{validate_ins_code(ins_code)}/{day}"
     )
 
 
@@ -89,18 +102,5 @@ async def price_history(ins_code: str) -> Any:
 async def analyze_strategy(request: AnalyzeRequest) -> AnalyzeResponse:
     try:
         return AnalyzeResponse(items=analyze(request))
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-
-
-@app.post(
-    "/historical-volatility",
-    response_model=HistoricalVolatilityResponse,
-)
-async def calculate_historical_volatility(
-    request: HistoricalVolatilityRequest,
-) -> HistoricalVolatilityResponse:
-    try:
-        return historical_volatility(request)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

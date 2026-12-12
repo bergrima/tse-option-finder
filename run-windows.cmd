@@ -47,12 +47,45 @@ if errorlevel 1 (
 if not exist "backend\.venv\Scripts\python.exe" call "%PYTHON_COMMAND%" -m venv "backend\.venv"
 "backend\.venv\Scripts\python.exe" -c "import fastapi, uvicorn" >nul 2>nul
 if errorlevel 1 call "backend\.venv\Scripts\python.exe" -m pip install -r "backend\requirements.txt"
-start "Option Finder Financial Service" /b "backend\.venv\Scripts\python.exe" -m uvicorn financial_service.main:app --app-dir backend --host 127.0.0.1 --port 8000
+node "scripts\windows-launch-preflight.mjs" backend
+if errorlevel 11 goto restart_backend
+if errorlevel 10 goto backend_ready
+if errorlevel 1 (
+  echo Could not check the financial service.
+  pause
+  exit /b 1
+)
+:start_backend
+start "Option Finder Financial Service" /b "backend\.venv\Scripts\python.exe" -m uvicorn financial_service.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload --reload-dir backend
+goto backend_ready
+
+:restart_backend
+powershell -NoProfile -Command "$listener = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue; if ($listener) { Stop-Process -Id $listener.OwningProcess -Force }"
+timeout /t 2 /nobreak >nul
+goto start_backend
+
+:backend_ready
+
+node "scripts\windows-launch-preflight.mjs"
+if errorlevel 10 (
+  start "" "http://localhost:3000"
+  exit /b 0
+)
+if errorlevel 1 (
+  echo Could not check whether Option Finder is already running.
+  pause
+  exit /b 1
+)
 
 if not exist "node_modules" call "%PNPM_COMMAND%" install
-start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 3; Start-Process 'http://localhost:3000'"
+start "" /b powershell -NoProfile -WindowStyle Hidden -Command "for ($i = 0; $i -lt 30; $i++) { try { $client = New-Object System.Net.Sockets.TcpClient; $client.Connect('localhost', 3000); $client.Close(); Start-Process 'http://localhost:3000'; break } catch { Start-Sleep -Seconds 1 } }"
 if exist "node_modules\.bin\vinext.cmd" (
   call "node_modules\.bin\vinext.cmd" dev
 ) else (
   call "%PNPM_COMMAND%" dev
+)
+if errorlevel 1 (
+  echo Option Finder did not start. Keep this window open and review the error above.
+  pause
+  exit /b 1
 )

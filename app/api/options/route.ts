@@ -24,8 +24,9 @@ function text(value: unknown): string {
 }
 
 function date(value: unknown): string {
-  const compact = text(value).replaceAll('-', '');
-  if (compact.length !== 8) return text(value);
+  const raw = typeof value === 'number' ? String(value) : text(value);
+  const compact = raw.replaceAll('-', '');
+  if (!/^\d{8}$/.test(compact)) return raw;
   return `${compact.slice(0, 4)}/${compact.slice(4, 6)}/${compact.slice(6, 8)}`;
 }
 
@@ -71,11 +72,13 @@ function makeOption(row: RawOption, market: Market, kind: 'C' | 'P') {
     underlyingLast: numeric(
       row.pDrCotVal_UA ?? row.pClosing_UA ?? row.close_UA,
     ),
+    underlyingClosingPrice: numeric(row.pClosing_UA ?? row.close_UA) || undefined,
     underlyingYesterday: numeric(row.priceYesterday_UA ?? row.yesterday_UA),
   };
 }
 
 async function fetchMarket(market: Market) {
+  const quoteFetchedAt = new Date().toISOString();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
@@ -94,7 +97,8 @@ async function fetchMarket(market: Market) {
         makeOption(row, market, 'C'),
         makeOption(row, market, 'P'),
       ])
-      .filter((option) => option.ticker);
+      .filter((option) => option.ticker)
+      .map((option) => ({ ...option, quoteFetchedAt }));
   } finally {
     clearTimeout(timeout);
   }
@@ -133,7 +137,7 @@ export async function GET() {
     return Response.json(
       {
         error:
-          'هیچ‌یک از منابع TSETMC پاسخ ندادند. اتصال اینترنت یا دسترسی به cdn.tsetmc.com را بررسی کنید.',
+          'هیچ‌یک از منابع TSETMC پاسخ ندادند.',
         details: warnings,
       },
       { status: 502 },

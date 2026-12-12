@@ -1,90 +1,145 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { getMaturityKey, type OptionRow, type UnderlyingOrderBook } from '@/domain/market';
 import { requestFinancialAnalysis, type FinancialStrategy, type FinancialAnalysisItem } from '@/lib/financial-api';
-import { Button } from '@/components/ui/button';
+import { marketAnalysisSignature } from '@/lib/market-analysis-cache';
+import { formatJalaliMaturity } from '@/lib/strike-reach';
+import { MiniStatCard, StrategyFilterInput, StrategyToggle } from '@/components/strategy-table-ui';
+import { StrategyPayoffChart, type StrategyChartConfig } from '@/components/strategy-payoff-chart';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import { ArrowLeft, ArrowRight, ArrowUpDown, Check, ChevronLeft, Layers3, Search, ShieldCheck } from 'lucide-react';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ArrowLeft, ArrowRight, Layers3, ShieldCheck, TrendingUp } from 'lucide-react';
+import { StrategyCollateralControls, useStrategyCollateral } from '@/components/strategy-collateral-filter';
+import { applyStrategyCollateral, holdingMatchesUnderlying } from '@/lib/strategy-collateral';
+import { BullCallOrderPanel } from '@/components/bull-call-order-panel';
+import { sizeBullCallByMaxLoss } from '@/lib/bull-call-risk-sizing';
+import { normalizePersian } from '@/lib/format';
+import { fetchDeduped } from '@/lib/api-client';
 
-type Opportunity = {
-  id: string;
+export type StrategyOpportunity = {
   symbol: string;
-  maturity: string;
   expiry: string;
   days: number;
-  legs: string;
-  strike: number;
+  primary: OptionRow;
+  secondary?: OptionRow;
+  spot: number;
+  assetKind?: UnderlyingOrderBook['assetKind'];
+  underlyingMarketAsk?: number;
+  underlyingClosingPrice?: number;
   result: FinancialAnalysisItem;
 };
-type SortKey = 'ytm' | 'return' | 'profit' | 'capital' | 'volume' | 'days';
-const EMPTY_ITEMS: Opportunity[] = [];
-const titles: Record<FinancialStrategy, string> = {
-  'covered-call': 'Covered Call',
-  conversion: 'Conversion',
-  'bull-call-spread': 'Bull Call Spread',
-  'bear-call-spread': 'Bear Call Spread',
-  'long-straddle': 'Long Straddle',
+export type AllSymbolsResults = {
+  items: StrategyOpportunity[];
+  filteredItems: StrategyOpportunity[];
+  hasExistingPosition: boolean;
+  ownedUnderlyingCostBasis?: number;
+  page: number;
+  setPage: (page: number) => void;
+  showChart: (item: StrategyOpportunity) => void;
+  selectBullCall: (id: string) => void;
+};
+
+const EMPTY_ITEMS: StrategyOpportunity[] = [];
+const strategyAppearance = {
+  'covered-call': { title: 'Covered Call', icon: ShieldCheck, hero: '', color: '' },
+  conversion: { title: 'Conversion', icon: Layers3, hero: 'conversion-hero', color: 'strategy-icon-violet' },
+  'bull-call-spread': { title: 'Bull Call Spread', icon: TrendingUp, hero: 'bull-call-hero', color: 'strategy-icon-blue' },
 };
 const number = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
-const fmt = (n: number | null | undefined, percent = false) =>
-  n == null || !Number.isFinite(n) ? '—' : `${number.format(n)}${percent ? '٪' : ''}`;
-
-function displayExpiry(expiry: string) {
-  if (!/^20\d{2}\/\d{2}\/\d{2}$/.test(expiry)) return expiry;
-  const [year, month, day] = expiry.split('/').map(Number);
-  return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' })
-    .format(new Date(Date.UTC(year, month - 1, day, 12)));
-}
-
-function metric(n: number | null, percent = false, isYtm = false) {
-  const valid = n != null && Number.isFinite(n);
-  return <span dir="ltr" className={`all-opps-number ${valid ? n > 0 ? 'all-opps-positive' : n < 0 ? 'all-opps-negative' : '' : ''}`}
-    title={valid ? fmt(n, percent) : undefined}>
-    {valid && isYtm && n > 1000 ? '> ۱٬۰۰۰٪' : valid ? `${n > 0 ? '+' : ''}${fmt(n, percent)}` : '—'}
-  </span>;
-}
-
-function value(item: Opportunity, key: SortKey): number | null {
-  const r = item.result;
-  switch (key) {
-    case 'ytm': return r.ytmPercent;
-    case 'return': return r.returnPercent ?? r.maxReturnPercent;
-    case 'profit': return r.profit ?? (r.entryCost != null && r.maxReturnPercent != null
-      ? (r.maxLoss ?? r.entryCost) * r.maxReturnPercent / 100 : null);
-    case 'capital': return r.netInvestment ?? r.totalPremium ?? r.entryCost;
-    case 'volume': return r.executableVolume;
-    case 'days': return item.days;
+function chartConfigFor(strategy: FinancialStrategy, item: StrategyOpportunity): StrategyChartConfig | null {
+  const { primary, secondary, result } = item;
+  const contracts = secondary ? `${primary.ticker} / ${secondary.ticker}` : primary.ticker;
+  const base = {
+    title: `${strategyAppearance[strategy].title} · ${contracts}`,
+    subtitle: `${item.symbol} · سررسید ${formatJalaliMaturity(primary.maturity, primary.maturityJalali)}`,
+    spotPrice: strategy === 'bull-call-spread' ? item.spot : result.underlyingReferencePrice || item.spot,
+    daysToMaturity: item.days,
+  };
+  if (strategy === 'covered-call') {
+    if (result.breakEven === null) return null;
+    return {
+      ...base, kind: strategy, strike: primary.strikePrice, capitalRequired: (result.capitalRequired ?? 0) / (primary.contractSize ?? 1),
+      breakEven: result.breakEven, shortExerciseCost: result.shortExerciseCost,
+    };
   }
+  if (!secondary) return null;
+  if (strategy === 'conversion') {
+    if (result.minimumProfit === null || (result.totalNetInvestment ?? result.netInvestment) === null) return null;
+    return {
+      ...base, kind: strategy, strike: primary.strikePrice,
+      capitalRequired: result.capitalRequired ?? result.totalNetInvestment ?? result.netInvestment!,
+      minimumProfit: result.minimumProfit,
+      maximumExtraPutProfit: result.maximumExtraPutProfit ?? 0,
+      totalEntryCost: result.totalNetInvestment ?? result.netInvestment!,
+      coveredUnits: result.coveredUnderlyingUnits ?? (primary.contractSize ?? 0),
+      extraPutUnits: result.extraPutUnits ?? 0,
+      underlyingBuyFeeRate: result.underlyingBuyFeeRate ?? 0,
+      settlementFeeRate: result.settlementFeeRate ?? 0,
+      initialMargin: result.initialMargin ?? 0,
+      collateralInterest: result.collateral?.interest,
+    };
+  }
+  if (result.entryCost === null || result.maxLoss === null) return null;
+  return {
+    ...base, kind: strategy, capitalRequired: (result.capitalRequired ?? 0) / (primary.contractSize ?? 1), breakEven: result.breakEven ?? Number.NaN,
+    collateralInterest: (result.collateral?.interest ?? 0) / (primary.contractSize ?? 1),
+    entryCost: result.entryCost, longExerciseCost: result.longExerciseCost, shortExerciseCost: result.shortExerciseCost,
+    longStrike: primary.strikePrice, shortStrike: secondary.strikePrice,
+    longOptionPrice: primary.ask, shortOptionPrice: secondary.bid,
+  };
 }
 
-export function AllStrategyOpportunities({ rows, strategy, onlyActive, onBack, onOpen }: {
+export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive, riskBudget, onRiskBudgetChange, investmentBudget, onInvestmentBudgetChange, onBack, renderResults }: {
   rows: OptionRow[];
   strategy: FinancialStrategy;
+  keepStock: boolean;
   onlyActive: boolean;
+  riskBudget?: string;
+  onRiskBudgetChange?: (value: string) => void;
+  investmentBudget?: string;
+  onInvestmentBudgetChange?: (value: string) => void;
   onBack: () => void;
-  onOpen: (symbol: string, maturity: string) => void;
+  renderResults: (results: AllSymbolsResults) => ReactNode;
 }) {
   const latestRows = useRef(rows);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const analysisCache = useRef(new Map<string, { signature: string; results: FinancialAnalysisItem[] }>());
   useEffect(() => { latestRows.current = rows; }, [rows]);
-  const [snapshot, setSnapshot] = useState<{ strategy: FinancialStrategy; items: Opportunity[] } | null>(null);
+  const [snapshot, setSnapshot] = useState<{ scope: string; items: StrategyOpportunity[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [progress, setProgress] = useState('');
-  const [hasExistingPosition, setHasExistingPosition] = useState(false);
+  const [ownsUnderlying, setOwnsUnderlying] = useState(false);
+  const hasExistingPosition = keepStock || ownsUnderlying;
+  const [conversionCallContracts, setConversionCallContracts] = useState(1);
+  const [conversionPutContracts, setConversionPutContracts] = useState(1);
+  const [ownedUnderlyingUnits, setOwnedUnderlyingUnits] = useState('');
   const [search, setSearch] = useState('');
   const [expiry, setExpiry] = useState('');
-  const [minimumYtm, setMinimumYtm] = useState('');
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'ytm', desc: true });
-
+  const [page, setPage] = useState(0);
+  const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(null);
+  const [selectedSpreadId, setSelectedSpreadId] = useState<string | null>(null);
+  const collateral = useStrategyCollateral(strategy, keepStock);
+  const { filter: collateralFilter, holding: collateralHolding } = collateral;
+  const usesUnderlyingPurchase = strategy === 'conversion' || strategy === 'covered-call';
+  const savedStock = usesUnderlyingPurchase && collateralFilter.kind === 'stock' ? collateralHolding : undefined;
+  const scope = JSON.stringify([strategy, hasExistingPosition, ownedUnderlyingUnits, conversionCallContracts, conversionPutContracts,
+    savedStock?.id, savedStock?.available, savedStock?.unitCost]);
+  const appearance = strategyAppearance[strategy];
+  const StrategyIcon = appearance.icon;
+  const isSpread = strategy === 'bull-call-spread';
+  const hasRows = rows.length > 0;
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let first = true;
     async function refresh() {
+      if (!first && document.visibilityState === 'hidden') {
+        timer = setTimeout(() => { void refresh(); }, 60_000);
+        return;
+      }
       const groups = new Map<string, OptionRow[]>();
       for (const row of latestRows.current) {
         const group = groups.get(row.underlyingInsCode) ?? [];
@@ -92,8 +147,9 @@ export function AllStrategyOpportunities({ rows, strategy, onlyActive, onBack, o
         groups.set(row.underlyingInsCode, group);
       }
       const queue = [...groups.values()];
-      const next: Opportunity[] = [];
+      const next: StrategyOpportunity[] = [];
       const errors: string[] = [];
+      const seenCacheKeys = new Set<string>();
       let cursor = 0;
       let completed = 0;
       async function worker() {
@@ -101,34 +157,56 @@ export function AllStrategyOpportunities({ rows, strategy, onlyActive, onBack, o
           const symbolRows = queue[cursor++];
           const symbol = symbolRows[0].underlying;
           try {
-            const response = await fetch(`/api/underlying-quote?insCode=${symbolRows[0].underlyingInsCode}`, { signal: controller.signal, cache: 'no-store' });
+            const response = await fetchDeduped(`/api/underlying-quote?insCode=${symbolRows[0].underlyingInsCode}`, { signal: controller.signal });
             const quote = await response.json() as UnderlyingOrderBook & { error?: string };
             if (!response.ok || !quote.assetKind) throw new Error(quote.error || 'نوع دارایی مشخص نیست');
             const maturities = new Map<string, OptionRow[]>();
             for (const row of symbolRows) {
-              if (row.daysToMaturity <= 0) continue;
+              if (row.daysToMaturity < 0) continue;
               const key = getMaturityKey(row);
               const group = maturities.get(key) ?? [];
               group.push(row);
               maturities.set(key, group);
             }
-            const symbolItems: Opportunity[] = [];
+            const symbolItems: StrategyOpportunity[] = [];
+            const spot = strategy === 'bull-call-spread'
+              ? quote.last
+              : quote.last || symbolRows[0].underlyingLast;
+            const ownedStock = savedStock && holdingMatchesUnderlying(savedStock, symbolRows[0]) ? savedStock : undefined;
+            const useOwnedStock = Boolean(ownedStock || hasExistingPosition && usesUnderlyingPurchase);
             for (const [maturity, options] of maturities) {
-              const results = await requestFinancialAnalysis({
+              const request = {
                 strategy, options, maturityKey: maturity,
-                underlying: { ask: quote.ask, askVolume: quote.askVolume, spot: quote.last, assetKind: quote.assetKind,
+                underlying: { ask: quote.ask, askVolume: quote.askVolume, spot, assetKind: quote.assetKind,
                   buyBlockedReason: quote.buyBlockedReason,
-                  hasExistingPosition: hasExistingPosition && (strategy === 'conversion' || strategy === 'covered-call') },
-              }, controller.signal);
+                  cashMarginRequired: false,
+                  marginReferencePrice: quote.closingPrice || quote.last || spot,
+                  ownedUnderlyingUnits: ownedStock?.available ?? (useOwnedStock ? Number(ownedUnderlyingUnits || 0) : undefined),
+                  ownedCostBasis: ownedStock?.unitCost,
+                  hasExistingPosition: useOwnedStock },
+                conversionCallContracts,
+                conversionPutContracts,
+              };
+              const cacheKey = `${strategy}:${hasExistingPosition}:${symbolRows[0].underlyingInsCode}:${maturity}`;
+              seenCacheKeys.add(cacheKey);
+              const signature = marketAnalysisSignature(request);
+              const cached = analysisCache.current.get(cacheKey);
+              const results = cached?.signature === signature
+                ? cached.results
+                : await requestFinancialAnalysis(request, controller.signal);
+              if (cached?.signature !== signature) analysisCache.current.set(cacheKey, { signature, results });
               const byId = new Map(options.map(row => [row.id, row]));
               for (const result of results) {
                 const primary = byId.get(result.optionId ?? result.callOptionId ?? result.longOptionId ?? '');
                 if (!primary) continue;
                 const secondary = byId.get(result.putOptionId ?? result.shortOptionId ?? '');
-                symbolItems.push({ id: `${strategy}:${primary.id}:${secondary?.id ?? ''}`, symbol, maturity,
+                if (strategy !== 'covered-call' && !secondary) continue;
+                symbolItems.push({ symbol,
                   expiry: primary.maturityJalali || primary.maturity, days: primary.daysToMaturity,
-                  legs: `${primary.ticker}${secondary ? ` / ${secondary.ticker}` : ''}`,
-                  strike: primary.strikePrice, result });
+                  primary, secondary, spot: quote.last || primary.underlyingLast, assetKind: quote.assetKind,
+                  underlyingMarketAsk: quote.ask > 0 ? quote.ask : undefined,
+                  underlyingClosingPrice: quote.closingPrice,
+                  result });
               }
             }
             next.push(...symbolItems);
@@ -141,59 +219,139 @@ export function AllStrategyOpportunities({ rows, strategy, onlyActive, onBack, o
       }
       await Promise.all(Array.from({ length: 4 }, worker));
       if (controller.signal.aborted) return;
-      setSnapshot({ strategy, items: next });
+      for (const key of analysisCache.current.keys()) {
+        if (!seenCacheKeys.has(key)) analysisCache.current.delete(key);
+      }
+      setSnapshot({ scope, items: next });
       setWarnings(errors);
       setLoading(false);
       first = false;
       // Complete each scan before scheduling another; polling never clears the table.
-      timer = setTimeout(() => { void refresh(); }, 1000);
+      timer = setTimeout(() => { void refresh(); }, 60_000);
     }
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [strategy, hasExistingPosition]);
+  }, [strategy, hasExistingPosition, hasRows, conversionCallContracts, conversionPutContracts, ownedUnderlyingUnits, savedStock, scope, usesUnderlyingPurchase]);
 
-  const items = snapshot?.strategy === strategy ? snapshot.items : EMPTY_ITEMS;
-  const expiries = [...new Set(items.map(item => item.expiry))].sort();
+  const currentSnapshot = snapshot?.scope === scope ? snapshot : null;
+  const loadingCurrentScope = loading || !currentSnapshot;
+  const rawItems = currentSnapshot?.items ?? EMPTY_ITEMS;
+  const items = useMemo(() => rawItems.flatMap((item) => {
+    const result = applyStrategyCollateral(strategy, item.result, item.primary, item.secondary, collateralFilter, collateralHolding, item.spot, item.underlyingClosingPrice);
+    return result ? [{ ...item, result }] : [];
+  }), [rawItems, strategy, collateralFilter, collateralHolding]);
+  const expiries = [...new Set(rawItems.map(item => item.expiry))].sort();
   const filtered = useMemo(() => {
-    const normalize = (s: string) => s.replaceAll('ي', 'ی').replaceAll('ك', 'ک').trim();
+    const normalize = (value: string) => normalizePersian(value).trim();
     return items.filter(item => (!onlyActive || item.result.activeTrading) &&
       (!expiry || item.expiry === expiry) &&
-      normalize(`${item.symbol} ${item.legs}`).includes(normalize(search)) &&
-      (!minimumYtm.trim() || (item.result.ytmPercent != null && item.result.ytmPercent >= Number(minimumYtm))))
-      .sort((a, b) => {
-        const av = value(a, sort.key), bv = value(b, sort.key);
-        if (av == null || !Number.isFinite(av)) return bv == null ? a.id.localeCompare(b.id) : 1;
-        if (bv == null || !Number.isFinite(bv)) return -1;
-        return (sort.desc ? bv - av : av - bv) || a.id.localeCompare(b.id);
-      });
-  }, [items, onlyActive, expiry, search, minimumYtm, sort]);
-  const sortable = (key: SortKey, title: string) => <button type="button" className={sort.key === key ? 'all-opps-sort-selected' : ''} aria-label={`مرتب‌سازی بر اساس ${title}`} onClick={() => setSort(current => ({ key, desc: current.key === key ? !current.desc : true }))}>{title}<ArrowUpDown size={12} />{sort.key === key && <span>{sort.desc ? '↓' : '↑'}</span>}</button>;
+      normalize(`${item.symbol} ${item.primary.ticker} ${item.secondary?.ticker ?? ''}`).includes(normalize(search)));
+  }, [items, onlyActive, expiry, search]);
+  const changePage = useCallback((nextPage: number) => {
+    setPage(nextPage);
+    document.getElementById('all-opportunities-table-scroll')?.scrollTo({ top: 0 });
+  }, []);
+  const selectedSpread = strategy === 'bull-call-spread' && selectedSpreadId
+    ? items.find(({ primary, secondary }) => secondary && `${primary.id}-${secondary.id}` === selectedSpreadId)
+    : undefined;
+  const selectedBudget = Number(riskBudget);
+  const selectedSizing = selectedSpread?.secondary && selectedSpread.assetKind && selectedSpread.assetKind !== 'commodity-etf' &&
+    selectedSpread.result.activeTrading && Number.isSafeInteger(selectedBudget) && selectedBudget > 0
+    ? sizeBullCallByMaxLoss(selectedSpread.primary, selectedSpread.secondary, selectedBudget, selectedSpread.assetKind, selectedSpread.result.collateral)
+    : null;
 
-  return <section className="all-opps mx-auto max-w-[1680px] px-4 py-5 sm:px-6" dir="rtl">
-    <button className="all-opps-back" type="button" onClick={onBack}>بازگشت به استراتژی‌ها <ChevronLeft size={14} /></button>
-    <header className="all-opps-hero">
-      <div className="all-opps-heading"><span className="all-opps-icon"><Layers3 size={25} /></span><div><span className="all-opps-eyebrow">دیده‌بان فرصت‌ها · همه نمادها</span><h1 dir="ltr">{titles[strategy]}</h1><p>فرصت‌های تمام دارایی‌های پایه و سررسیدها را کنار هم مقایسه کن.</p></div></div>
-      <div className="all-opps-stats"><div><span>نمادهای بررسی‌شده</span><strong>{fmt(new Set(items.map(item => item.symbol)).size)}</strong></div><div><span>ترکیب فعال</span><strong className="all-opps-positive">{fmt(items.filter(item => item.result.activeTrading).length)}</strong></div><div><span>نتیجه فیلتر</span><strong>{fmt(filtered.length)}</strong></div></div>
+  return <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7" dir="rtl">
+    {chartConfig && <StrategyPayoffChart config={chartConfig} onClose={() => setChartConfig(null)} />}
+    {selectedSpread?.secondary && <BullCallOrderPanel key={selectedSpreadId}
+      long={selectedSpread.primary} short={selectedSpread.secondary} active={selectedSpread.result.activeTrading}
+      sizing={selectedSizing} budgetActive={Boolean(riskBudget?.trim())} onClose={() => setSelectedSpreadId(null)} />}
+    <button
+      className="mb-4 inline-flex items-center gap-1 text-xs font-bold text-muted-foreground hover:text-blue-700"
+      type="button"
+      onClick={onBack}
+    >
+      بازگشت به استراتژی‌ها <ArrowLeft className="size-3.5 rotate-180" />
+    </button>
+    <header className={`strategy-hero ${appearance.hero}`}>
+      <div className={`strategy-icon ${appearance.color}`}><StrategyIcon className="size-6" /></div>
+      <h2 className="flex-1 text-2xl font-black tracking-tight">{appearance.title}</h2>
     </header>
-    <div className="all-opps-filters">
-      <label className="all-opps-field all-opps-search"><span>جست‌وجوی نماد یا اختیار</span><div><Search size={16} /><Input value={search} onChange={event => setSearch(event.target.value)} placeholder="مثلاً فملی یا ضملی…" /></div></label>
-      <label className="all-opps-field"><span>انتخاب سررسید</span><NativeSelect value={expiry} onChange={event => setExpiry(event.target.value)}><NativeSelectOption value="">همه سررسیدها</NativeSelectOption>{expiries.map(date => <NativeSelectOption value={date} key={date}>{displayExpiry(date)}</NativeSelectOption>)}</NativeSelect></label>
-      {strategy !== 'long-straddle' && <label className="all-opps-field all-opps-ytm"><span>حداقل YTM مؤثر</span><div><Input dir="ltr" type="number" value={minimumYtm} onChange={event => setMinimumYtm(event.target.value)} placeholder="بدون محدودیت" /><span>٪</span></div></label>}
-      {(strategy === 'covered-call' || strategy === 'conversion') && <label className={`all-opps-existing ${hasExistingPosition ? 'all-opps-existing-on' : ''}`}><input type="checkbox" checked={hasExistingPosition} onChange={event => { setLoading(true); setSnapshot(null); setHasExistingPosition(event.target.checked); }} /><ShieldCheck size={19} /><span><strong>دارایی پایه را از قبل دارم</strong><small>ارزش روز، بدون کارمزد خرید مجدد · برای همه نمادها</small></span></label>}
+    <div className="mt-4 flex flex-wrap items-end gap-3">
+      {!keepStock && strategy !== 'bull-call-spread' && <StrategyCollateralControls strategy={strategy} state={collateral} onChange={() => { setPage(0); setChartConfig(null); }} />}
+      <div className="w-56 max-w-full">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <label htmlFor="all-symbols-search" className="text-[11px] font-bold text-muted-foreground">نماد یا اختیار</label>
+        </div>
+        <Input id="all-symbols-search" className="h-10 bg-white" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} />
+      </div>
+      <label className="grid w-44 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground">
+        سررسید
+        <NativeSelect className="h-10 w-full bg-white" value={expiry} onChange={(event) => { setExpiry(event.target.value); setPage(0); }}>
+          <NativeSelectOption value="">همه سررسیدها</NativeSelectOption>
+          {expiries.map((date) => <NativeSelectOption value={date} key={date}>{formatJalaliMaturity(date, date)}</NativeSelectOption>)}
+        </NativeSelect>
+      </label>
+      {strategy === 'bull-call-spread' && onRiskBudgetChange && <div className="w-52 max-w-full">
+        <StrategyFilterInput groupedInteger label="سقف زیان مورد قبول (ریال)" value={riskBudget ?? ''} onChange={(value) => { onRiskBudgetChange(value); setPage(0); }} suffix="ریال" />
+      </div>}
+      {strategy === 'conversion' && onInvestmentBudgetChange && <div className="w-56 max-w-full">
+        <StrategyFilterInput groupedInteger label="مبلغ مورد نظر سرمایه‌گذاری (ریال)" value={investmentBudget ?? ''} onChange={(value) => { onInvestmentBudgetChange(value); setPage(0); }} suffix="ریال" />
+      </div>}
+      {strategy === 'conversion' && <>
+        <label htmlFor="all-conversion-call-contracts" className="grid w-36 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground">
+          تعداد Call فروشی
+          <Input id="all-conversion-call-contracts" type="number" min={1} step={1} className="h-10 bg-white" value={conversionCallContracts} onChange={(event) => {
+            const value = Math.max(1, Math.trunc(Number(event.target.value) || 1));
+            setConversionCallContracts(value);
+            setConversionPutContracts((current) => Math.max(current, value));
+            setPage(0);
+          }} />
+        </label>
+        <label htmlFor="all-conversion-put-contracts" className="grid w-36 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground">
+          تعداد Put خریداری
+          <Input id="all-conversion-put-contracts" type="number" min={conversionCallContracts} step={1} className="h-10 bg-white" value={conversionPutContracts} onChange={(event) => {
+            setConversionPutContracts(Math.max(conversionCallContracts, Math.trunc(Number(event.target.value) || conversionCallContracts)));
+            setPage(0);
+          }} />
+        </label>
+      </>}
+      {usesUnderlyingPurchase && !keepStock && !savedStock && (
+        <StrategyToggle
+          label="دارایی پایه را از قبل دارم"
+          checked={hasExistingPosition}
+          onChange={(checked) => { setPage(0); setLoading(true); setSnapshot(null); setOwnsUnderlying(checked); }}
+        />
+      )}
+      {usesUnderlyingPurchase && !savedStock && hasExistingPosition && <label htmlFor="all-conversion-owned-units" className="grid w-44 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground">
+        تعداد سهم آزاد
+        <Input id="all-conversion-owned-units" type="number" min={0} step={1} className="h-10 bg-white" value={ownedUnderlyingUnits} onChange={(event) => { setOwnedUnderlyingUnits(event.target.value); setPage(0); }} />
+      </label>}
+      <div className="flex flex-wrap gap-2 sm:mr-auto">
+        <MiniStatCard label="نمادهای بررسی‌شده" value={new Set(items.map((item) => item.symbol)).size} tone="slate" />
+        <MiniStatCard label={isSpread ? 'اسپرد فعال' : 'ترکیب فعال'} value={items.filter((item) => item.result.activeTrading).length} tone="green" />
+        <MiniStatCard label="نتیجه فیلتر" value={filtered.length} tone="slate" />
+      </div>
     </div>
-    {warnings.length > 0 && <details className="mb-3 rounded border border-amber-300 p-3 text-sm"><summary>{number.format(warnings.length)} نماد در این نوبت قابل محاسبه نبود</summary>{warnings.map(warning => <p key={warning}>{warning}</p>)}</details>}
-    <div className="strategy-table-panel all-opps-panel">
-      <div className="all-opps-table-toolbar"><span><i />{loading ? progress || 'در حال بررسی نمادها…' : `${number.format(filtered.length)} فرصت از ${number.format(items.length)} ترکیب`}</span><div><span>حرکت جدول</span><button type="button" aria-label="حرکت جدول به راست" onClick={() => scrollRef.current?.scrollBy({ left: 350, behavior: 'smooth' })}><ArrowRight size={15} /></button><button type="button" aria-label="حرکت جدول به چپ" onClick={() => scrollRef.current?.scrollBy({ left: -350, behavior: 'smooth' })}><ArrowLeft size={15} /></button></div></div>
-      <div className="all-opps-scroll" ref={scrollRef}><Table className="all-opps-table"><TableHeader><TableRow>
-        <TableHead>دارایی پایه</TableHead><TableHead>سررسید</TableHead><TableHead>{sortable('days', 'روز')}</TableHead><TableHead>اختیارها</TableHead><TableHead>اعمال پایه اول</TableHead>
-        <TableHead>{sortable('ytm', 'YTM مؤثر سالانه')}</TableHead><TableHead>{sortable('return', 'بازده تا سررسید')}</TableHead><TableHead>{sortable('profit', 'سود هر واحد')}</TableHead><TableHead>{sortable('capital', 'هزینه خالص ورود')}</TableHead><TableHead>{sortable('volume', 'حجم قابل اجرا')}</TableHead><TableHead>وضعیت</TableHead><TableHead>بررسی</TableHead>
-      </TableRow></TableHeader><TableBody>{filtered.map(item => <TableRow key={item.id} className={!item.result.activeTrading ? 'all-opps-inactive-row' : ''}>
-        <TableCell className="all-opps-symbol">{item.symbol}</TableCell><TableCell><span className="all-opps-date">{displayExpiry(item.expiry)}</span></TableCell><TableCell><span className="all-opps-days">{fmt(item.days)} روز</span></TableCell><TableCell><div className="all-opps-legs">{item.legs.split(' / ').map((leg, index) => <span className={index ? 'all-opps-leg-secondary' : 'all-opps-leg-primary'} key={leg}>{leg}</span>)}</div></TableCell><TableCell className="all-opps-money">{fmt(item.strike)}</TableCell>
-        <TableCell>{metric(value(item, 'ytm'), true, true)}</TableCell><TableCell>{metric(value(item, 'return'), true)}</TableCell><TableCell>{metric(value(item, 'profit'))}</TableCell><TableCell className="all-opps-money">{fmt(value(item, 'capital'))}</TableCell><TableCell className="all-opps-money">{fmt(value(item, 'volume'))}</TableCell>
-        <TableCell><span title={item.result.inactiveReasons.join('\n')} className={`all-opps-status ${item.result.activeTrading ? 'all-opps-status-active' : ''}`}>{item.result.activeTrading ? <Check size={12} /> : <span>•</span>}{item.result.activeTrading ? 'فعال' : 'غیرفعال'}</span></TableCell><TableCell><Button className="all-opps-detail" variant="ghost" onClick={() => onOpen(item.symbol, item.maturity)}>جزئیات <ChevronLeft size={12} /></Button></TableCell>
-      </TableRow>)}</TableBody></Table></div>
-      {!loading && filtered.length === 0 && <p className="p-8 text-center text-muted-foreground">فرصتی مطابق فیلترهای انتخابی پیدا نشد.</p>}
+    {warnings.length > 0 && <details className="mt-3 rounded border border-amber-300 p-3 text-sm"><summary>{number.format(warnings.length)} نماد در این نوبت قابل محاسبه نبود</summary>{warnings.map(warning => <p key={warning}>{warning}</p>)}</details>}
+    <div className="strategy-table-panel mt-4">
+      {loadingCurrentScope && <output className="block border-b bg-slate-50 px-3 py-2 text-xs text-muted-foreground">{progress || 'در حال بررسی نمادها…'}</output>}
+      <div className="table-pan-controls all-opps-pan" aria-label="حرکت افقی جدول">
+        <button type="button" aria-label="حرکت جدول به راست" onClick={() => scrollRef.current?.scrollBy({ left: 350, behavior: 'smooth' })}><ArrowRight size={15} /></button>
+        <button type="button" aria-label="حرکت جدول به چپ" onClick={() => scrollRef.current?.scrollBy({ left: -350, behavior: 'smooth' })}><ArrowLeft size={15} /></button>
+      </div>
+      <div id="all-opportunities-table-scroll" className="table-scroll max-h-[66vh]" ref={scrollRef}>
+        {renderResults({
+          items,
+          filteredItems: filtered,
+          hasExistingPosition: Boolean(savedStock || hasExistingPosition),
+          ownedUnderlyingCostBasis: savedStock?.unitCost,
+          page,
+          setPage: changePage,
+          showChart: (item) => setChartConfig(chartConfigFor(strategy, item)),
+          selectBullCall: (id) => { setSelectedSpreadId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); },
+        })}
+      </div>
+      {!loadingCurrentScope && filtered.length === 0 && <p className="p-8 text-center text-muted-foreground">فرصتی مطابق فیلترهای انتخابی پیدا نشد.</p>}
     </div>
-    <p className="all-opps-footnote">ارقام به ریال و به‌ازای هر واحد پایه‌اند. برای YTM بالاتر از ۱۰۰۰٪، مقدار دقیق با نگه‌داشتن نشانگر روی عدد نمایش داده می‌شود؛ مرتب‌سازی با مقدار واقعی انجام می‌شود. در اسپردها بازده حداکثر سناریو نمایش داده می‌شود.</p>
   </section>;
 }

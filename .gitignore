@@ -42,5 +42,8 @@ next-env.d.ts
 
 # python financial service
 /backend/.venv/
+.venv/
 **/__pycache__/
 *.py[cod]
+.pytest_cache/
+.ruff_cache/

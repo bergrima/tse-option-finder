@@ -1,0 +1,21 @@
+{
+  "stock_buy": 0.003712,
+  "stock_sell": 0.0038,
+  "equity_etf_buy": 0.002245,
+  "equity_etf_sell": 0.0023,
+  "mixed_etf_buy": 0.001175,
+  "mixed_etf_sell": 0.0012625,
+  "fixed_income_etf_buy": 0.00036875,
+  "fixed_income_etf_sell": 0.00036875,
+  "commodity_etf_buy": 0.0012,
+  "commodity_etf_sell": 0.0012,
+  "option_buy_tse": 0.00103,
+  "option_sell_tse": 0.00103,
+  "option_buy_ifb": 0.00102,
+  "option_sell_ifb": 0.00103,
+  "option_exercise": 0.0005,
+  "stock_settlement_tax": 0.005,
+  "option_margin_a": 0.2,
+  "option_margin_b": 0.1,
+  "option_margin_rounding": 10000
+}

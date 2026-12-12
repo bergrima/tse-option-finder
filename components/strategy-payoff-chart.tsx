@@ -1,12 +1,17 @@
 'use client';
 
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { CircleDollarSign, X } from 'lucide-react';
+import { bullCallPayoffAt, type BullCallPayoff } from '@/lib/hedged-bull-call-spread';
+import { fixedIncomeOpportunityCost } from '@/lib/positions';
+import { conversionPayoffAt } from '@/lib/conversion-payoff';
+import { effectiveYtm, formatSignedPercent, formatYtm, percentDistance } from '@/lib/format';
 
 type StrategyChartBase = {
   entryCost?: number;
   longExerciseCost?: number;
   shortExerciseCost?: number;
+  collateralInterest?: number;
   title: string;
   subtitle: string;
   spotPrice: number;
@@ -27,28 +32,44 @@ export type StrategyChartConfig = StrategyChartBase & (
       shortStrike: number;
       longOptionPrice: number;
       shortOptionPrice: number;
-    }
-  | {
-      kind: 'bear-call-spread';
-      breakEven: number;
-      longStrike: number;
-      shortStrike: number;
-      netCredit: number;
-      maxLoss: number;
-      longOptionPrice: number;
-      shortOptionPrice: number;
+      hedge?: {
+        spread: BullCallPayoff;
+        fixedIncomeProfit: number;
+        fixedIncomeBenchmarkProfit: number;
+        chartMinProfit: number;
+        chartMaxProfit: number;
+      };
     }
   | {
       kind: 'conversion';
       strike: number;
-      profit: number;
+      minimumProfit: number;
+      maximumExtraPutProfit: number;
+      totalEntryCost: number;
+      coveredUnits: number;
+      extraPutUnits: number;
+      underlyingBuyFeeRate: number;
+      settlementFeeRate: number;
+      initialMargin?: number;
     }
   | {
-      kind: 'long-straddle';
+      kind: 'protective-put';
       strike: number;
-      lowerBreakEven: number;
-      upperBreakEven: number;
-      totalPremium: number;
+      breakEven: number;
+      units: number;
+      totalEntryCost: number;
+      exerciseCostTotal: number;
+      maxLoss: number;
+    }
+  | {
+      kind: 'single-option';
+      optionType: 'call' | 'put';
+      side: 'buy' | 'sell';
+      strike: number;
+      premium: number;
+      entryCashflow: number;
+      exerciseCost: number;
+      breakEven: number | null;
     }
 );
 
@@ -67,109 +88,99 @@ function formatMoney(value: number) {
   return `${value > 0 ? '+' : ''}${faNumber.format(Math.round(value))}`;
 }
 
-function formatSignedPercent(value: number) {
-  if (!Number.isFinite(value)) return '—';
-  return `${value > 0 ? '+' : ''}${faDecimal.format(value)}٪`;
+function coveredCallExerciseCost(config: Extract<StrategyChartConfig, { kind: 'covered-call' }>, price: number, afterStrike = false) {
+  return price > config.strike || (afterStrike && price === config.strike)
+    ? config.shortExerciseCost ?? 0
+    : 0;
 }
 
-function formatYtm(value: number) {
-  if (!Number.isFinite(value)) return '—';
-  return value > 1000 ? '+۱۰۰۰٪' : formatSignedPercent(value);
-}
-
-function percentDistance(target: number, from: number) {
-  return from > 0 ? ((target - from) / from) * 100 : Number.NaN;
-}
-
-function effectiveYtm(returnPercent: number, daysToMaturity: number) {
-  const factor = 1 + returnPercent / 100;
-  if (daysToMaturity <= 0 || factor <= 0) return Number.NaN;
-  return (factor ** (365 / daysToMaturity) - 1) * 100;
-}
-
-function payoffAt(config: StrategyChartConfig, price: number) {
+export function strategyPayoffAt(config: StrategyChartConfig, price: number, afterStrike = false) {
+  const interest = config.collateralInterest ?? 0;
+  if (config.kind === 'single-option') {
+    const intrinsic = config.optionType === 'call' ? price - config.strike : config.strike - price;
+    const exercised = intrinsic > 0 || (intrinsic === 0 && afterStrike);
+    const direction = config.side === 'buy' ? 1 : -1;
+    return config.entryCashflow + direction * Math.max(0, intrinsic) - (exercised ? config.exerciseCost : 0);
+  }
   if (config.kind === 'covered-call') {
     return Math.min(price, config.strike) - config.breakEven -
-      (price > config.strike ? (config.shortExerciseCost ?? 0) : 0);
+      coveredCallExerciseCost(config, price, afterStrike);
   }
   if (config.kind === 'bull-call-spread') {
-    const netDebit = config.entryCost ?? config.breakEven - config.longStrike;
-    return (
-      Math.max(price - config.longStrike, 0) -
-      Math.max(price - config.shortStrike, 0) -
-      netDebit -
-      (price > config.longStrike ? (config.longExerciseCost ?? 0) : 0) -
-      (price > config.shortStrike ? (config.shortExerciseCost ?? 0) : 0)
-    );
+    if (config.hedge) {
+      return bullCallPayoffAt(config.hedge.spread, price, afterStrike) + config.hedge.fixedIncomeProfit + interest;
+    }
+    return bullCallPayoffAt({
+      longStrike: config.longStrike,
+      shortStrike: config.shortStrike,
+      units: 1,
+      entryCost: config.entryCost ?? config.breakEven - config.longStrike - (config.longExerciseCost ?? 0),
+      longExerciseCost: config.longExerciseCost ?? 0,
+      shortExerciseCost: config.shortExerciseCost ?? 0,
+    }, price, afterStrike) + interest;
   }
-  if (config.kind === 'bear-call-spread') {
-    return config.netCredit + Math.max(price - config.longStrike, 0) -
-      Math.max(price - config.shortStrike, 0) -
-      (price > config.longStrike ? (config.longExerciseCost ?? 0) : 0) -
-      (price > config.shortStrike ? (config.shortExerciseCost ?? 0) : 0);
+  if (config.kind === 'protective-put') {
+    const exercised = price < config.strike || (afterStrike && price === config.strike);
+    const expiryValue = config.units * (exercised ? config.strike : price);
+    return expiryValue - config.totalEntryCost - (exercised ? config.exerciseCostTotal : 0);
   }
-  if (config.kind === 'long-straddle') {
-    const exerciseCost = price < config.strike
-      ? (config.shortExerciseCost ?? 0)
-      : (config.longExerciseCost ?? 0);
-    const intrinsicValue = Math.abs(price - config.strike);
-    return (
-      intrinsicValue -
-      config.totalPremium -
-      (intrinsicValue > 0 ? exerciseCost : 0)
-    );
-  }
-  return config.profit;
+  return conversionPayoffAt(config, price, afterStrike) + interest;
 }
 
 function strategyMetrics(config: StrategyChartConfig) {
+  if (config.kind === 'single-option') {
+    return [
+      { label: 'قیمت اعمال', value: config.strike, tone: 'neutral' },
+      { label: config.side === 'buy' ? 'قیمت ورود (Ask)' : 'قیمت ورود (Bid)', value: config.premium, tone: config.side },
+      { label: 'نقطه سربه‌سر', value: config.breakEven, tone: 'neutral' },
+    ] as const;
+  }
   if (config.kind === 'covered-call') {
     return [
       { label: 'نقطه سر‌به‌سر', value: config.breakEven, tone: 'neutral' },
       { label: 'سود در صورت اعمال', value: config.strike - config.breakEven - (config.shortExerciseCost ?? 0), tone: 'profit' },
-      { label: 'حداکثر زیان', value: config.breakEven, tone: 'loss' },
+      { label: 'حداکثر زیان', value: Math.max(0, config.breakEven), tone: 'loss' },
     ] as const;
   }
   if (config.kind === 'bull-call-spread') {
+    if (config.hedge) return [
+      { label: 'کف سود و زیان', value: config.hedge.chartMinProfit, tone: config.hedge.chartMinProfit >= 0 ? 'profit' : 'loss' },
+      { label: 'سقف سود و زیان', value: config.hedge.chartMaxProfit, tone: config.hedge.chartMaxProfit >= 0 ? 'profit' : 'loss' },
+      { label: 'سود خالص درآمد ثابت', value: config.hedge.fixedIncomeProfit, tone: 'neutral' },
+    ] as const;
     return [
       { label: 'نقطه سر‌به‌سر', value: config.breakEven, tone: 'neutral' },
       { label: 'قیمت Call خرید (Ask)', value: config.longOptionPrice, tone: 'buy' },
       { label: 'قیمت Call فروش (Bid)', value: config.shortOptionPrice, tone: 'sell' },
     ] as const;
   }
-  if (config.kind === 'bear-call-spread') {
+  if (config.kind === 'protective-put') {
     return [
-      { label: 'نقطه سر‌به‌سر', value: config.breakEven, tone: 'neutral' },
-      { label: 'قیمت Call خرید (Ask)', value: config.longOptionPrice, tone: 'buy' },
-      { label: 'قیمت Call فروش (Bid)', value: config.shortOptionPrice, tone: 'sell' },
-    ] as const;
-  }
-  if (config.kind === 'long-straddle') {
-    return [
-      { label: 'سر‌به‌سر پایین', value: config.lowerBreakEven, tone: 'neutral' },
-      { label: 'سر‌به‌سر بالا', value: config.upperBreakEven, tone: 'neutral' },
-      { label: 'زیان با هزینه اعمال', value: config.totalPremium + Math.max(config.longExerciseCost ?? 0, config.shortExerciseCost ?? 0), tone: 'loss' },
+      { label: 'نقطه سر‌به‌سر', value: config.maxLoss === 0 ? null : config.breakEven, tone: 'neutral' },
+      { label: 'قیمت اعمال Put', value: config.strike, tone: 'buy' },
+      { label: 'حداکثر زیان', value: config.maxLoss, tone: 'loss' },
     ] as const;
   }
   return [
     { label: 'قیمت اعمال مشترک', value: config.strike, tone: 'neutral' },
-    { label: config.profit >= 0 ? 'سود با تسویه فیزیکی' : 'زیان با تسویه فیزیکی', value: Math.abs(config.profit), tone: config.profit >= 0 ? 'profit' : 'loss' },
+    { label: 'حداقل سود قطعی', value: config.minimumProfit, tone: config.minimumProfit >= 0 ? 'profit' : 'loss' },
+    { label: 'حداکثر سود پوت مازاد', value: config.maximumExtraPutProfit, tone: 'profit' },
+    { label: 'کل سرمایه درگیر', value: config.capitalRequired, tone: 'neutral' },
   ] as const;
 }
 
 export function StrategyPayoffChart({
   config,
   onClose,
+  controls,
+  unavailable,
 }: {
   config: StrategyChartConfig;
   onClose: () => void;
+  controls?: ReactNode;
+  unavailable?: string;
 }) {
-  const [hoverState, setHovered] = useState<{
-    price: number;
-    payoff: number;
-    x: number;
-    y: number;
-  } | null>(null);
+  const [hoverPrice, setHoverPrice] = useState<number | null>(null);
   const chartId = useId().replaceAll(':', '');
 
   useEffect(() => {
@@ -189,58 +200,77 @@ export function StrategyPayoffChart({
     const referencePrices = [config.spotPrice];
     if (config.kind === 'covered-call') {
       referencePrices.push(config.breakEven, config.strike);
-    } else if (
-      config.kind === 'bull-call-spread' ||
-      config.kind === 'bear-call-spread'
-    ) {
+    } else if (config.kind === 'bull-call-spread') {
       referencePrices.push(config.breakEven, config.longStrike, config.shortStrike);
-    } else if (config.kind === 'long-straddle') {
-      referencePrices.push(
-        config.lowerBreakEven,
-        config.strike,
-        config.upperBreakEven,
-      );
+    } else if (config.kind === 'protective-put') {
+      referencePrices.push(config.strike);
+      if (config.breakEven !== null) referencePrices.push(config.breakEven);
+    } else if (config.kind === 'single-option') {
+      referencePrices.push(config.strike);
+      if (config.breakEven !== null) referencePrices.push(config.breakEven);
     } else {
       referencePrices.push(config.strike);
     }
     const validPrices = referencePrices.filter((value) => Number.isFinite(value) && value > 0);
     const smallest = Math.min(...validPrices);
     const largest = Math.max(...validPrices);
-    const xMin = Math.max(0, smallest * 0.55);
+    const xMin = config.kind === 'protective-put' || config.kind === 'single-option' && (config.optionType === 'put' || config.breakEven === 0)
+      ? 0 : Math.max(0, smallest * 0.55);
     const xMax = Math.max(xMin + 1, largest * 1.45);
     const points = Array.from({ length: 121 }, (_, index) => {
       const price = xMin + ((xMax - xMin) * index) / 120;
-      return { price, payoff: payoffAt(config, price) };
+      return { price, payoff: strategyPayoffAt(config, price) };
     });
+    const strikes = config.kind === 'covered-call' || config.kind === 'single-option' || config.kind === 'protective-put' ? [config.strike]
+      : config.kind === 'bull-call-spread' ? [config.longStrike, config.shortStrike] : [];
+    if (strikes.length > 0) {
+      for (const strike of strikes) {
+        const atStrike = { price: strike, payoff: strategyPayoffAt(config, strike) };
+        const withExercise = { price: strike, payoff: strategyPayoffAt(config, strike, true) };
+        if (config.kind === 'protective-put' || config.kind === 'single-option' && config.optionType === 'put') {
+          const sampleIndex = points.findIndex(({ price }) => price === strike);
+          if (sampleIndex >= 0) points.splice(sampleIndex, 1);
+          points.push(withExercise, atStrike);
+        } else {
+          points.push(atStrike, withExercise);
+        }
+      }
+      points.sort((a, b) => a.price - b.price);
+    }
     const rawPayoffs = points.map((point) => point.payoff);
     const rawMin = Math.min(0, ...rawPayoffs);
     const rawMax = Math.max(0, ...rawPayoffs);
     const span = Math.max(rawMax - rawMin, Math.max(Math.abs(rawMax), Math.abs(rawMin)) * 0.35, 1);
     const yMin = rawMin - span * 0.14;
     const yMax = rawMax + span * 0.14;
-    const plotWidth = WIDTH - PLOT.left - PLOT.right;
+    const plotLeft = config.kind === 'bull-call-spread' && config.hedge ? 96 : PLOT.left;
+    const plotWidth = WIDTH - plotLeft - PLOT.right;
     const plotHeight = HEIGHT - PLOT.top - PLOT.bottom;
-    const x = (value: number) => PLOT.left + ((value - xMin) / (xMax - xMin)) * plotWidth;
+    const x = (value: number) => plotLeft + ((value - xMin) / (xMax - xMin)) * plotWidth;
     const y = (value: number) => PLOT.top + ((yMax - value) / (yMax - yMin)) * plotHeight;
     const path = points
       .map((point, index) => `${index === 0 ? 'M' : 'L'} ${x(point.price).toFixed(2)} ${y(point.payoff).toFixed(2)}`)
       .join(' ');
     const areaPath = `${path} L ${x(xMax)} ${y(0)} L ${x(xMin)} ${y(0)} Z`;
-    return { points, xMin, xMax, yMin, yMax, x, y, path, areaPath, plotWidth, plotHeight };
+    return { points, xMin, xMax, yMin, yMax, x, y, path, areaPath, plotLeft, plotWidth, plotHeight };
   }, [config]);
 
-  const hovered = hoverState
+  const hovered = hoverPrice !== null
     ? (() => {
-        const payoff = payoffAt(config, hoverState.price);
-        return { ...hoverState, payoff, y: chart.y(payoff) };
+        const payoff = strategyPayoffAt(config, hoverPrice);
+        return { price: hoverPrice, payoff, x: chart.x(hoverPrice), y: chart.y(payoff) };
       })()
     : null;
 
   const metrics = strategyMetrics(config);
+  const singleOption = config.kind === 'single-option';
+  const hedge = config.kind === 'bull-call-spread' ? config.hedge : undefined;
+  const showDecimalPrice = config.kind === 'covered-call' || (config.kind === 'bull-call-spread' && !hedge);
+  const spotLabel = config.kind === 'covered-call' ? 'قیمت مبنا' : 'قیمت فعلی';
   const zeroY = chart.y(0);
   const xTicks = Array.from({ length: 5 }, (_, index) => chart.xMin + ((chart.xMax - chart.xMin) * index) / 4);
   const yTicks = Array.from({ length: 5 }, (_, index) => chart.yMax - ((chart.yMax - chart.yMin) * index) / 4);
-  const strikeMarkers = config.kind === 'bull-call-spread' || config.kind === 'bear-call-spread'
+  const strikeMarkers = config.kind === 'bull-call-spread'
     ? [
         { value: config.longStrike, label: 'اعمال خرید' },
         { value: config.shortStrike, label: 'اعمال فروش' },
@@ -250,20 +280,9 @@ export function StrategyPayoffChart({
     ? (hovered.payoff / config.capitalRequired) * 100
     : Number.NaN;
   const hoverYtm = effectiveYtm(hoverReturnPercent, config.daysToMaturity);
-  const breakEvenPrice = config.kind === 'conversion'
-    ? null
-    : config.kind === 'long-straddle'
-      ? hovered && hovered.price < config.strike
-        ? config.lowerBreakEven
-        : config.upperBreakEven
-      : config.breakEven;
-  const maxReturnPrice = config.kind === 'covered-call'
-    ? config.strike
-    : config.kind === 'bull-call-spread'
-      ? config.shortStrike
-      : config.kind === 'bear-call-spread'
-        ? config.shortStrike
-      : null;
+  const breakEvenPrice = config.kind === 'conversion' || config.kind === 'protective-put' && config.maxLoss === 0 ? null : config.breakEven;
+  const maxReturnPrice = config.kind === 'covered-call' ? config.strike
+    : config.kind === 'bull-call-spread' ? config.shortStrike : null;
 
   return (
     <dialog
@@ -283,16 +302,21 @@ export function StrategyPayoffChart({
           </button>
         </header>
 
+        {controls}
+        {unavailable ? (
+          <output className="block px-4 pb-4 text-sm text-muted-foreground">{unavailable}</output>
+        ) : (
+        <>
         <div className="payoff-metrics">
           {metrics.map((metric) => (
             <div key={metric.label} className={`payoff-metric payoff-metric-${metric.tone}`}>
               <span>{metric.label}</span>
-              <strong dir="ltr">{faNumber.format(Math.round(metric.value))}</strong>
+              <strong dir="ltr">{metric.value === null ? 'ندارد' : faNumber.format(Math.round(metric.value))}</strong>
             </div>
           ))}
           <div className="payoff-metric payoff-metric-spot">
-            <span>قیمت فعلی دارایی</span>
-            <strong dir="ltr">{faNumber.format(Math.round(config.spotPrice))}</strong>
+            <span>{spotLabel} دارایی</span>
+            <strong dir="ltr">{config.spotPrice > 0 ? faNumber.format(Math.round(config.spotPrice)) : '—'}</strong>
           </div>
         </div>
 
@@ -307,14 +331,14 @@ export function StrategyPayoffChart({
                 <stop offset="0" stopColor="#fb7185" stopOpacity="0.03" />
                 <stop offset="1" stopColor="#fb7185" stopOpacity="0.26" />
               </linearGradient>
-              <clipPath id={`profit-clip-${chartId}`}><rect x={PLOT.left} y={PLOT.top} width={chart.plotWidth} height={Math.max(0, zeroY - PLOT.top)} /></clipPath>
-              <clipPath id={`loss-clip-${chartId}`}><rect x={PLOT.left} y={zeroY} width={chart.plotWidth} height={Math.max(0, HEIGHT - PLOT.bottom - zeroY)} /></clipPath>
+              <clipPath id={`profit-clip-${chartId}`}><rect x={chart.plotLeft} y={PLOT.top} width={chart.plotWidth} height={Math.max(0, zeroY - PLOT.top)} /></clipPath>
+              <clipPath id={`loss-clip-${chartId}`}><rect x={chart.plotLeft} y={zeroY} width={chart.plotWidth} height={Math.max(0, HEIGHT - PLOT.bottom - zeroY)} /></clipPath>
             </defs>
 
             {yTicks.map((tick) => (
               <g key={tick}>
-                <line x1={PLOT.left} x2={WIDTH - PLOT.right} y1={chart.y(tick)} y2={chart.y(tick)} className="payoff-grid-line" />
-                <text x={PLOT.left - 10} y={chart.y(tick) + 4} className="payoff-axis-label" textAnchor="end">{faNumber.format(Math.round(tick))}</text>
+                <line x1={chart.plotLeft} x2={WIDTH - PLOT.right} y1={chart.y(tick)} y2={chart.y(tick)} className="payoff-grid-line" />
+                <text x={chart.plotLeft - 10} y={chart.y(tick) + 4} className="payoff-axis-label" textAnchor="end">{faNumber.format(Math.round(tick))}</text>
               </g>
             ))}
             {xTicks.map((tick) => (
@@ -324,7 +348,7 @@ export function StrategyPayoffChart({
               </g>
             ))}
 
-            <line x1={PLOT.left} x2={WIDTH - PLOT.right} y1={zeroY} y2={zeroY} className="payoff-zero-line" />
+            <line x1={chart.plotLeft} x2={WIDTH - PLOT.right} y1={zeroY} y2={zeroY} className="payoff-zero-line" />
             <path d={chart.areaPath} fill={`url(#profit-fill-${chartId})`} clipPath={`url(#profit-clip-${chartId})`} />
             <path d={chart.areaPath} fill={`url(#loss-fill-${chartId})`} clipPath={`url(#loss-clip-${chartId})`} />
             <path d={chart.path} className="payoff-line payoff-line-profit" clipPath={`url(#profit-clip-${chartId})`} />
@@ -336,8 +360,12 @@ export function StrategyPayoffChart({
                 <text x={chart.x(marker.value)} y={PLOT.top + 13 + index * 16} className="payoff-marker-label" textAnchor="middle">{marker.label}</text>
               </g>
             ))}
-            <line x1={chart.x(config.spotPrice)} x2={chart.x(config.spotPrice)} y1={PLOT.top} y2={HEIGHT - PLOT.bottom} className="payoff-spot-line" />
-            <text x={chart.x(config.spotPrice)} y={HEIGHT - PLOT.bottom - 8} className="payoff-spot-label" textAnchor="middle">قیمت فعلی</text>
+            {config.spotPrice > 0 && (
+              <g>
+                <line x1={chart.x(config.spotPrice)} x2={chart.x(config.spotPrice)} y1={PLOT.top} y2={HEIGHT - PLOT.bottom} className="payoff-spot-line" />
+                <text x={chart.x(config.spotPrice)} y={HEIGHT - PLOT.bottom - 8} className="payoff-spot-label" textAnchor="middle">{spotLabel}</text>
+              </g>
+            )}
 
             {hovered && (
               <g>
@@ -346,7 +374,7 @@ export function StrategyPayoffChart({
               </g>
             )}
             <rect
-              x={PLOT.left}
+              x={chart.plotLeft}
               y={PLOT.top}
               width={chart.plotWidth}
               height={chart.plotHeight}
@@ -355,16 +383,13 @@ export function StrategyPayoffChart({
               onPointerMove={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-                const price = chart.xMin + (chart.xMax - chart.xMin) * ratio;
-                const payoff = payoffAt(config, price);
-                setHovered({
-                  price,
-                  payoff,
-                  x: PLOT.left + chart.plotWidth * ratio,
-                  y: chart.y(payoff),
-                });
+                const pointerPrice = chart.xMin + (chart.xMax - chart.xMin) * ratio;
+                const price = showDecimalPrice
+                  ? Math.round(pointerPrice * 100) / 100
+                  : pointerPrice;
+                setHoverPrice(price);
               }}
-              onPointerLeave={() => setHovered(null)}
+              onPointerLeave={() => setHoverPrice(null)}
             />
           </svg>
 
@@ -378,41 +403,58 @@ export function StrategyPayoffChart({
             >
               <div className="payoff-tooltip-row">
                 <span>قیمت دارایی پایه:</span>
-                <strong>{faNumber.format(Math.round(hovered.price))}</strong>
+                <strong>{showDecimalPrice ? faDecimal.format(hovered.price) : faNumber.format(Math.round(hovered.price))}</strong>
               </div>
               <div className="payoff-tooltip-row">
-                <span>فاصله از قیمت فعلی:</span>
+                <span>فاصله از {spotLabel}:</span>
                 <strong dir="ltr">{formatSignedPercent(percentDistance(hovered.price, config.spotPrice))}</strong>
               </div>
               <div className={`payoff-tooltip-row ${hovered.payoff >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                <span>{hovered.payoff >= 0 ? 'سود ریالی:' : 'زیان ریالی:'}</span>
+                <span>{hovered.payoff >= 0 ? 'سود' : 'زیان'}{singleOption ? ' هر واحد (ریال)' : hedge ? '' : ' (ریال)'}</span>
                 <strong dir="ltr">{formatMoney(hovered.payoff)}</strong>
               </div>
+              {config.kind === 'covered-call' && (
+                <div className="payoff-tooltip-row">
+                  <span>کارمزد اعمال و مالیات انتقال</span>
+                  <strong dir="ltr">{faDecimal.format(coveredCallExerciseCost(config, hovered.price))} ریال</strong>
+                </div>
+              )}
+              {(!singleOption || config.side === 'buy') && <>
               <div className={`payoff-tooltip-row ${hoverReturnPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                <span>بازده درصدی:</span>
+                <span>{config.kind === 'conversion' ? 'بازده سرمایه درگیر:' : 'بازده درصدی:'}</span>
                 <strong dir="ltr">{formatSignedPercent(hoverReturnPercent)}</strong>
               </div>
               <div className="payoff-tooltip-row">
-                <span>YTM مؤثر سالانه:</span>
+                <span>{config.kind === 'conversion' ? 'YTM سرمایه درگیر:' : 'YTM مؤثر سالانه:'}</span>
                 <strong dir="ltr">{formatYtm(hoverYtm)}</strong>
               </div>
-              <div className="payoff-tooltip-divider" />
-              <div className="payoff-tooltip-row">
-                <span>فاصله تا نقطه سر‌به‌سر:</span>
-                <strong dir="ltr">
-                  {breakEvenPrice === null ? 'ندارد' : formatSignedPercent(percentDistance(breakEvenPrice, hovered.price))}
-                </strong>
-              </div>
-              <div className="payoff-tooltip-row">
-                <span>فاصله تا حداکثر بازده:</span>
-                <strong dir="ltr">
-                  {config.kind === 'long-straddle'
-                    ? 'نامحدود'
-                    : maxReturnPrice === null
-                      ? '۰٫۰۰٪'
-                      : formatSignedPercent(percentDistance(maxReturnPrice, hovered.price))}
-                </strong>
-              </div>
+              </>}
+              {!hedge && (
+                <>
+                  <div className="payoff-tooltip-divider" />
+                  <div className="payoff-tooltip-row">
+                    <span>فاصله تا نقطه سر‌به‌سر:</span>
+                    <strong dir="ltr">
+                      {breakEvenPrice === null ? 'ندارد' : formatSignedPercent(percentDistance(breakEvenPrice, hovered.price))}
+                    </strong>
+                  </div>
+                  {!singleOption && config.kind !== 'protective-put' && <div className="payoff-tooltip-row">
+                    <span>فاصله تا حداکثر بازده:</span>
+                    <strong dir="ltr">
+
+                      {maxReturnPrice === null ? '۰٫۰۰٪' : formatSignedPercent(percentDistance(maxReturnPrice, hovered.price))}
+                    </strong>
+                  </div>}
+                </>
+              )}
+              {hedge && (
+                <div className="payoff-tooltip-row">
+                  <span>هزینه فرصت</span>
+                  <strong dir="ltr">
+                    {faNumber.format(fixedIncomeOpportunityCost(hedge.fixedIncomeBenchmarkProfit, hovered.payoff))}
+                  </strong>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -420,9 +462,10 @@ export function StrategyPayoffChart({
         <footer className="payoff-chart-legend">
           <span><i className="legend-profit" /> ناحیه سود</span>
           <span><i className="legend-loss" /> ناحیه زیان</span>
-          <span><i className="legend-spot" /> قیمت فعلی دارایی</span>
-          <small>مبالغ به ازای هر سهم و بر اساس نگهداری تا سررسید هستند.</small>
+          {config.spotPrice > 0 && <span><i className="legend-spot" /> {spotLabel} دارایی</span>}
         </footer>
+        </>
+        )}
       </section>
     </dialog>
   );

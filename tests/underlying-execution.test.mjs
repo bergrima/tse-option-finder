@@ -21,6 +21,15 @@ assert.equal(quote([{ pMeOf: 330000, qTitMeOf: 1000 }], 314900, 334300, 'IS').as
 assert.equal(quote([{ pMeOf: 330000, qTitMeOf: 0 }], 314900, 334300, 'A').askVolume, 0);
 const sellQueue = quote([{ pMeOf: 314900, qTitMeOf: 5000 }], 314900, 334300, 'A');
 assert.equal(sellQueue.sellQueue, true);
+assert.equal(sellQueue.bid, 0);
+assert.match(sellQueue.sellBlockedReason, /سفارش خرید/);
+assert.equal(blocked.bid, 334300);
+assert.equal(blocked.bidVolume, 5053553);
+assert.equal(quote([{ pMeDem: 330000, qTitMeDem: 1000 }], 314900, 334300, 'IS').bid, 0);
+assert.equal(quote([{ pMeDem: 330000, qTitMeDem: 1000 }], 0, 0, 'A').bid, 0);
+const bidBook = quote([{ pMeDem: 330000, qTitMeDem: 300 }, { pMeDem: 330000, qTitMeDem: 700 }, { pMeDem: 329000, qTitMeDem: 10000 }, { pMeDem: 340000, qTitMeDem: 10000 }], 314900, 334300, 'A');
+assert.equal(bidBook.bid, 330000);
+assert.equal(bidBook.bidVolume, 1000);
 assert.equal(sellQueue.ask, 314900);
 assert.equal(sellQueue.buyBlockedReason, '');
 console.log('Order execution checks passed (Fzer queue, valid range, halt, missing range, zero volume, sell queue).');
