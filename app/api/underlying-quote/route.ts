@@ -122,7 +122,6 @@ async function findFundCode(fundSymbol: string, signal: AbortSignal) {
 }
 
 export async function GET(request: Request) {
-  const fetchedAt = new Date().toISOString();
   const params = new URL(request.url).searchParams;
   const requestedCode = params.get('insCode') ?? '';
   const fundSymbol = params.get('fundSymbol')?.trim();
@@ -189,7 +188,7 @@ export async function GET(request: Request) {
         isEtf: assetType.isEtf,
         assetKind: assetType.assetKind,
         assetType: assetType.assetType,
-        fetchedAt,
+        fetchedAt: new Date().toISOString(),
       },
       { headers: { 'Cache-Control': 'no-store, max-age=0' } },
     );

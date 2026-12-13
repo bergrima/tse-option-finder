@@ -1,5 +1,6 @@
 'use client';
 
+import { verifyOptionOrder, verifyUnderlyingOrder } from '@/lib/verify-order-quote';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { UnderlyingOrderBook } from '@/domain/market';
@@ -30,8 +31,10 @@ export function ProtectivePutOrderPanel({ result, assetVolume, ownsUnderlying, b
     if (!leg || leg.disabled || sending) return;
     const order = { ...leg.order, ticker: normalizePersian(leg.order.ticker) };
     setSending(true);
-    setStatus('در حال انتقال مشخصات سفارش به افزونه ریواس…');
+    setStatus('در حال بررسی دوبارهٔ قیمت و حجم سرخط…');
     try {
+      if (leg.key === 'stock') await verifyUnderlyingOrder(order, result.option.underlyingInsCode);
+      else await verifyOptionOrder(order, result.option);
       if (connection !== 'connected') {
         setConnection('checking');
         const value = await checkExtension();
@@ -53,8 +56,8 @@ export function ProtectivePutOrderPanel({ result, assetVolume, ownsUnderlying, b
         setConnection('unavailable');
         setStatus('افزونه پاسخ معتبر نداد. تب ریواس و اتصال افزونه را بررسی کن.');
       }
-    } catch {
-      setStatus('انتقال یا کپی سفارش انجام نشد. مشخصات را از همین کارت بردار.');
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'انتقال یا کپی سفارش انجام نشد.');
     } finally {
       setSending(false);
     }

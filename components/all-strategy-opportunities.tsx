@@ -1,5 +1,8 @@
 'use client';
 
+import { DataFreshness } from '@/components/data-freshness';
+import { oldestQuoteTimestamp } from '@/lib/data-freshness';
+import { recordTiming } from '@/lib/performance-metrics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getMaturityKey, type OptionRow, type UnderlyingOrderBook } from '@/domain/market';
@@ -111,7 +114,7 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
   const scrollRef = useRef<HTMLDivElement>(null);
   const analysisCache = useRef(new Map<string, { signature: string; results: FinancialAnalysisItem[] }>());
   useEffect(() => { latestRows.current = rows; }, [rows]);
-  const [snapshot, setSnapshot] = useState<{ scope: string; items: StrategyOpportunity[] } | null>(null);
+  const [snapshot, setSnapshot] = useState<{ scope: string; items: StrategyOpportunity[]; fetchedAt: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [progress, setProgress] = useState('');
@@ -145,6 +148,8 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
         timer = setTimeout(() => { void refresh(); }, 60_000);
         return;
       }
+      const started = performance.now();
+      const sourceTimes = latestRows.current.map(row => ({ quoteFetchedAt: row.quoteFetchedAt }));
       const groups = new Map<string, OptionRow[]>();
       for (const row of latestRows.current) {
         const group = groups.get(row.underlyingInsCode) ?? [];
@@ -165,6 +170,7 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
             const response = await fetchDeduped(`/api/underlying-quote?insCode=${symbolRows[0].underlyingInsCode}`, { signal: controller.signal });
             const quote = await response.json() as UnderlyingOrderBook & { error?: string };
             if (!response.ok || !quote.assetKind) throw new Error(quote.error || 'نوع دارایی مشخص نیست');
+            sourceTimes.push({ quoteFetchedAt: quote.fetchedAt });
             const maturities = new Map<string, OptionRow[]>();
             for (const row of symbolRows) {
               if (row.daysToMaturity < 0) continue;
@@ -228,7 +234,8 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
       for (const key of analysisCache.current.keys()) {
         if (!seenCacheKeys.has(key)) analysisCache.current.delete(key);
       }
-      setSnapshot({ scope, items: next });
+      recordTiming('پویش همهٔ نمادها', performance.now() - started);
+      setSnapshot({ scope, items: next, fetchedAt: oldestQuoteTimestamp(sourceTimes) });
       setWarnings(errors);
       setLoading(false);
       first = false;
@@ -358,6 +365,10 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
         <MiniStatCard label={isSpread ? 'اسپرد فعال' : 'ترکیب فعال'} value={items.filter((item) => item.result.activeTrading).length} tone="green" />
         <MiniStatCard label="نتیجه فیلتر" value={filtered.length} tone="slate" />
       </div>
+    </div>
+    <div className="mt-3">
+      <DataFreshness sources={[{ label: 'دادهٔ مبنای نتایج پویش', fetchedAt: currentSnapshot?.fetchedAt ?? '', healthy: warnings.length === 0 }]} />
+      <p className="mt-2 text-xs text-muted-foreground">پویش همهٔ نمادها پس از پایان هر دور، با فاصلهٔ ۶۰ ثانیه تکرار می‌شود؛ زمان دریافت بالای صفحه مستقل از زمان دادهٔ این نتایج است.</p>
     </div>
     {warnings.length > 0 && <details className="mt-3 rounded border border-amber-300 p-3 text-sm"><summary>{number.format(warnings.length)} نماد در این نوبت قابل محاسبه نبود</summary>{warnings.map(warning => <p key={warning}>{warning}</p>)}</details>}
     <div className="strategy-table-panel mt-4">

@@ -11,6 +11,9 @@ import { MiniStatCard, MoneynessBadge, StrategyFilterInput, StrategyFilterSummar
 import { columnFilterKind, filterColumnRow, type ColumnFilter } from '@/lib/column-filter';
 import { StrategyCollateralControls, StrategyCollateralProvider, useStrategyCollateral } from '@/components/strategy-collateral-filter';
 import { applyStrategyCollateral, holdingMatchesUnderlying, type StrategyCollateralQuote } from '@/lib/strategy-collateral';
+import { DataFreshness, PerformanceDetails, AnalysisStatus } from '@/components/data-freshness';
+import { oldestQuoteTimestamp, type FeedSource } from '@/lib/data-freshness';
+import { recordTiming } from '@/lib/performance-metrics';
 import { PositionsMonitor } from '@/components/positions-monitor';
 import type { FinancialStrategy } from '@/lib/financial-api';
 import {
@@ -943,6 +946,8 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [updatedAt, setUpdatedAt] = useState('');
+  const [feedSources, setFeedSources] = useState<FeedSource[]>([]);
+  const [feedError, setFeedError] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [underlyingBook, setUnderlyingBook] =
     useState<UnderlyingOrderBook | null>(null);
@@ -963,19 +968,22 @@ export default function Home() {
     else if (!background) setLoading(true);
     setError('');
     try {
-      const response = await fetch('/api/options', { cache: 'no-store' });
+      const started = performance.now();
+      const response = await fetchDeduped('/api/options', { ttlMs: 0 });
       const payload = (await response.json()) as ApiResponse & {
         error?: string;
       };
       if (!response.ok)
         throw new Error(payload.error || 'دریافت داده ناموفق بود');
 
+      recordTiming('دریافت آپشن‌ها', performance.now() - started);
       const selectedSymbol = selectedUnderlyingRef.current;
       const selectedSymbolIsMissing =
         selectedSymbol !== '' &&
         !payload.data.some((row) => row.underlying === selectedSymbol);
       if (background && selectedSymbolIsMissing) {
         setOptionsHealthy(false);
+        setFeedError(`دادهٔ ${selectedSymbol} ناقص بود؛ آخرین دادهٔ سالم حفظ شده است.`);
         setWarnings([
           ...(payload.meta.warnings ?? []),
           `داده ${selectedSymbol} در این نوبت ناقص بود؛ آخرین داده سالم حفظ شد.`,
@@ -983,10 +991,12 @@ export default function Home() {
         return;
       }
 
+      setFeedError('');
+      setFeedSources(payload.meta.sources ?? []);
       hasOptionsData.current = true;
       setOptionsHealthy((payload.meta.warnings ?? []).length === 0);
       setRows(payload.data);
-      setUpdatedAt(payload.meta.fetchedAt);
+      setUpdatedAt(oldestQuoteTimestamp(payload.data) || payload.meta.fetchedAt);
       setWarnings(payload.meta.warnings ?? []);
       setSelectedUnderlying((currentUnderlying) => {
         const nextUnderlying = payload.data.some(
@@ -1009,6 +1019,7 @@ export default function Home() {
       });
     } catch (reason) {
       setOptionsHealthy(false);
+      setFeedError(reason instanceof Error ? reason.message : 'ارتباط با منبع داده برقرار نشد');
       if (!background || !hasOptionsData.current) {
         setError(
           reason instanceof Error
@@ -1060,6 +1071,7 @@ export default function Home() {
   const loadUnderlyingQuote = useCallback(async () => {
     if (!underlyingInsCode || quoteRequestInFlight.current) return;
     quoteRequestInFlight.current = true;
+    const started = performance.now();
     try {
       const response = await fetchDeduped(
         `/api/underlying-quote?insCode=${underlyingInsCode}`,
@@ -1069,6 +1081,7 @@ export default function Home() {
       };
       if (!response.ok)
         throw new Error(payload.error || 'قیمت دارایی پایه در دسترس نیست.');
+      recordTiming('دریافت دارایی پایه', performance.now() - started);
       setBookError('');
       setUnderlyingBook({ ...payload, insCode: underlyingInsCode });
     } catch (reason) {
@@ -1112,7 +1125,6 @@ export default function Home() {
   const optionUnderlyingQuote = selectedRows[0];
   const activeBook =
     underlyingBook?.insCode === underlyingInsCode ? underlyingBook : null;
-  const latestFetchedAt = activeBook?.fetchedAt ?? updatedAt;
   const liveUnderlyingPrice =
     activeBook?.last ?? optionUnderlyingQuote?.underlyingLast ?? 0;
   const chartOption = activeRows.find((row) => row.id === chainChartId);
@@ -1174,12 +1186,6 @@ export default function Home() {
           </nav>
 
           <div className="flex items-center gap-2">
-            <div className="hidden items-center gap-2 text-xs text-muted-foreground lg:flex">
-              <span className="live-dot" />
-              {latestFetchedAt
-                ? `به‌روزرسانی ${new Date(latestFetchedAt).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}`
-                : 'در حال اتصال'}
-            </div>
             <Button
               variant="outline"
               size="lg"
@@ -1195,7 +1201,18 @@ export default function Home() {
             </Button>
           </div>
         </div>
+      <section className="mx-auto max-w-[1680px] px-4 pb-3 sm:px-6" aria-label="وضعیت دریافت داده">
+        <DataFreshness sources={[
+          ...(feedSources.length ? feedSources.map(source => ({ ...source, healthy: source.healthy && !feedError, error: feedError || source.error }))
+            : [{ label: 'آپشن‌ها', fetchedAt: updatedAt, healthy: optionsHealthy, error: feedError }]),
+          ...(view !== 'strategies' && view !== 'positions' && !(allSymbols && view !== 'chain' && view !== 'protective-put')
+            ? [{ label: `دارایی پایه ${normalizePersian(selectedUnderlying)}`, fetchedAt: activeBook?.fetchedAt ?? '', healthy: !!activeBook && !bookError, error: bookError }] : []),
+        ]} />
+      </section>
       </header>
+      <div className="mx-auto max-w-[1680px] px-4 sm:px-6">
+        <PerformanceDetails />
+      </div>
 
       {(isStrategyView(view) || view === 'hedged-bull-call-spread' || view === 'protective-put') && (
         <fieldset className="flex flex-wrap gap-2 border-0 px-3 pt-5 sm:px-5" aria-label="فیلترهای نمایش استراتژی">
@@ -1284,7 +1301,7 @@ export default function Home() {
           )}
           {bookError && (
             <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
-              {bookError}؛ قیمت موقت نمایش‌داده‌شده از فهرست آپشن‌هاست.
+              {bookError}؛ آخرین قیمت موجود حفظ شده است؛ زمان دریافت را بالای صفحه ببین.
             </div>
           )}
 
@@ -1879,6 +1896,8 @@ function CoveredCallView({
     items: financialItems,
     loading: financialLoading,
     error: financialError,
+    refreshing: financialRefreshing,
+    updatedAt: financialUpdatedAt,
   } = useFinancialAnalysis(financialRequest);
   const calculationUnderlyingPrice = financialItems[0]?.underlyingReferencePrice ?? undefined;
   const strategyData = useMemo<CoveredCallItem[]>(() => {
@@ -2190,7 +2209,8 @@ function CoveredCallView({
       <div className="strategy-table-panel mt-4">
         <TableHorizontalControls targetId="covered-call-table-scroll" />
         <StrategyTableSummary table={table} />
-        {error || financialError ? (
+        {financialRequest && <AnalysisStatus updating={financialRefreshing} error={financialError} updatedAt={financialUpdatedAt} />}
+        {error || (financialError && !financialItems.length) ? (
           <ErrorState message={error || financialError} onRetry={onRetry} />
         ) : loading || financialLoading ? (
           <LoadingChain />
@@ -2304,6 +2324,8 @@ function BullCallSpreadView({
     items: financialItems,
     loading: financialLoading,
     error: financialError,
+    refreshing: financialRefreshing,
+    updatedAt: financialUpdatedAt,
   } = useFinancialAnalysis(financialRequest);
   const strategyData = useMemo<(BullCallSpreadItem & { chartConfig: StrategyChartConfig })[]>(() => {
     const optionsById = new Map(
@@ -2491,7 +2513,7 @@ function BullCallSpreadView({
         />
       )}
       {sizingItem?.longOption && sizingItem.shortOption && <BullCallOrderPanel key={sizingItem.id}
-        long={sizingItem.longOption} short={sizingItem.shortOption} active={sizingItem.activeTrading}
+        long={sizingItem.longOption} short={sizingItem.shortOption} active={sizingItem.activeTrading && !financialRefreshing && !financialError && !error && !bookError}
         sizing={sizing} budgetActive={riskBudgetInput.trim() !== ''} onClose={() => setSizingId(null)} />}
       <button
         type="button"
@@ -2642,7 +2664,8 @@ function BullCallSpreadView({
       <div className="strategy-table-panel mt-4">
         <TableHorizontalControls targetId="bull-call-table-scroll" />
         <StrategyTableSummary table={table} />
-        {error || financialError ? (
+        {financialRequest && <AnalysisStatus updating={financialRefreshing} error={financialError} updatedAt={financialUpdatedAt} />}
+        {error || (financialError && !financialItems.length) ? (
           <ErrorState message={error || financialError} onRetry={onRetry} />
         ) : loading || financialLoading ? (
           <LoadingChain />
@@ -2786,6 +2809,8 @@ function ConversionView({
     items: financialItems,
     loading: financialLoading,
     error: financialError,
+    refreshing: financialRefreshing,
+    updatedAt: financialUpdatedAt,
   } = useFinancialAnalysis(financialRequest);
   const strategyData = useMemo<ConversionItem[]>(() => {
     const optionsById = new Map(
@@ -3019,7 +3044,7 @@ function ConversionView({
   return (
     <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7">
       {orderItem?.callOption && orderItem.putOption && <ConversionOrderPanel key={orderItem.id}
-        call={orderItem.callOption} put={orderItem.putOption} active={orderItem.activeTrading}
+        call={orderItem.callOption} put={orderItem.putOption} active={orderItem.activeTrading && !financialRefreshing && !financialError && !error && !bookError}
         callQuantity={investmentBudgetInput.trim() ? orderItem.budgetCallContracts ?? 0 : orderItem.callContracts}
         putQuantity={investmentBudgetInput.trim() ? orderItem.budgetPutContracts ?? 0 : orderItem.putContracts}
         underlyingAsk={activeBook?.ask ?? 0} underlyingAskVolume={activeBook?.askVolume ?? 0}
@@ -3195,7 +3220,8 @@ function ConversionView({
       <div className="strategy-table-panel mt-4">
         <TableHorizontalControls targetId="conversion-table-scroll" />
         <StrategyTableSummary table={table} />
-        {error || financialError ? (
+        {financialRequest && <AnalysisStatus updating={financialRefreshing} error={financialError} updatedAt={financialUpdatedAt} />}
+        {error || (financialError && !financialItems.length) ? (
           <ErrorState message={error || financialError} onRetry={onRetry} />
         ) : loading || financialLoading ? (
           <LoadingChain />

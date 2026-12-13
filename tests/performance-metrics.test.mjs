@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { moduleUrl } from './module-loader.mjs';
+const { recordTiming, timingStore } = await import(moduleUrl('../lib/performance-metrics.ts'));
+let notifications = 0;
+const unsubscribe = timingStore.subscribe(() => notifications++);
+for (let i = 1; i <= 100; i++) recordTiming('test', i);
+assert.deepEqual(timingStore.getSnapshot(), [{ name: 'test', count: 100, lastMs: 100, medianMs: 50.5, p95Ms: 95 }]);
+assert.equal(timingStore.getSnapshot(), timingStore.getSnapshot());
+recordTiming('test', 101);
+assert.deepEqual(timingStore.getSnapshot()[0], { name: 'test', count: 101, lastMs: 101, medianMs: 51.5, p95Ms: 96 });
+recordTiming('test', NaN);
+recordTiming('test', -1);
+assert.equal(notifications, 101);
+unsubscribe();
+recordTiming('test', 102);
+assert.equal(notifications, 101);
+assert.deepEqual(timingStore.getServerSnapshot(), []);

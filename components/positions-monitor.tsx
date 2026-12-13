@@ -8,12 +8,15 @@ import { Input } from '@/components/ui/input';
 import type { OptionRow, UnderlyingOrderBook } from '@/domain/market';
 import { effectiveYtm, formatSignedPercent, formatYtm, normalizeSymbol, percentDistance } from '@/lib/format';
 import { fetchDeduped } from '@/lib/api-client';
+import { PositionsBackup } from '@/components/positions-backup';
+import { DataFreshness } from '@/components/data-freshness';
+import { decodeLedger, emptyLedger, mergePositionLedgers, RECOVERY_STORAGE_KEY, type PositionLedger } from '@/lib/position-ledger';
 import { isOptionTradingSession } from '@/lib/strike-reach';
 import {
   LABKHAND_DAILY_RATE_PERCENT, POSITION_ASSET_KINDS, POSITION_COLLATERAL_LABELS, POSITION_FEES, POSITION_STORAGE_KEY as STORAGE_KEY, POSITION_STRATEGIES, cashCollateralAt, currentPositionValue, daysUntilExpiry, entryCashflow, fixedIncomeValue,
   fixedIncomeAccrualDays, fixedIncomeNetReturn, fixedIncomeOpportunityCost, hedgedOpportunityAtExpiry,
-  expiryOutcome, expiryRisk, restoreOptionPosition, positionCapitalBasis, positionDate, positionStrategyLabel, tehranToday,
-  calculatePositionExit, hasPositionFeeProfile, positionExerciseCosts, positionLegEntry, positionLegForEditing, realizedYtmPercent, removeManualPositionExtras, rollProtectivePut, roundPositionFee, units, validatePosition,
+  expiryOutcome, expiryRisk, positionCapitalBasis, positionDate, positionStrategyLabel, tehranToday,
+  calculatePositionExit, hasPositionFeeProfile, positionExerciseCosts, positionLegEntry, positionLegForEditing, rollProtectivePut, roundPositionFee, units, validatePosition,
   matchesCollateral, positionPortfolioName, summarizePositionHistory, validateCollateralAssignments,
   type ClosedPosition, type NewPositionStrategy, type OptionPosition, type PositionAssetKind, type PositionCollateral, type PositionExit, type PositionLeg,
 } from '@/lib/positions';
@@ -62,45 +65,6 @@ function template(strategy: NewPositionStrategy): PositionLeg[] {
 }
 function newPosition(): OptionPosition {
   return { id: crypto.randomUUID(), name: '', strategy: 'conversion', underlying: '', underlyingInsCode: '', openedOn: tehranToday(), expiry: '', legs: template('conversion'), extraEntryCosts: 0, closeCosts: 0, expiryCosts: 0, capital: null, notes: '' };
-}
-type PositionLedger = { positions: OptionPosition[]; history: ClosedPosition[] };
-const emptyLedger: PositionLedger = { positions: [], history: [] };
-
-function decodeLedger(raw: string): PositionLedger {
-  const data = JSON.parse(raw);
-  if (!data || ![1, 2, 3].includes(data.version) || !Array.isArray(data.positions) ||
-    (data.version === 3 && !Array.isArray(data.history))) throw new Error('ساختار فایل موقعیت‌ها معتبر نیست.');
-  const records: unknown[] = data.positions;
-  const positions = records.map(restoreOptionPosition).map((position) => position && removeManualPositionExtras(position));
-  if (!positions.every((position) => position !== null)) throw new Error('ساختار فایل موقعیت‌ها معتبر نیست.');
-  const assignmentErrors = validateCollateralAssignments(positions);
-  if (assignmentErrors.length) throw new Error(assignmentErrors[0]);
-  const savedHistory: ClosedPosition[] = data.version === 3 ? data.history : [];
-  const history = savedHistory.map(({ position, exit, result }) => {
-    const restored = restoreOptionPosition(position);
-    if (!restored || !exit || !result ||
-      ![result.entry, result.exitCashflow, result.shares, result.shareValue, result.profit].every(Number.isFinite) ||
-      (result.returnPercent !== null && !Number.isFinite(result.returnPercent)) ||
-      (result.holdingDays !== undefined && (!Number.isSafeInteger(result.holdingDays) || result.holdingDays < 0)) ||
-      (result.ytmPercent !== undefined && result.ytmPercent !== null && !Number.isFinite(result.ytmPercent)) ||
-      (result.estimatedFundProceeds !== undefined && result.estimatedFundProceeds !== null && (!Number.isFinite(result.estimatedFundProceeds) || result.estimatedFundProceeds < 0))) {
-      throw new Error('ساختار تاریخچه معتبر نیست.');
-    }
-    const recalculated = calculatePositionExit(restored, exit, positionDate(exit.date));
-    const holdingDays = result.holdingDays ?? recalculated.holdingDays;
-    const capitalBasis = positionCapitalBasis(restored, result.entry);
-    const returnPercent = capitalBasis ? result.profit / capitalBasis * 100 : null;
-    return { position: restored, exit, result: {
-      ...result,
-      returnPercent,
-      holdingDays,
-      ytmPercent: realizedYtmPercent(returnPercent, holdingDays),
-      estimatedFundProceeds: result.estimatedFundProceeds ?? recalculated.estimatedFundProceeds,
-    } };
-  });
-  const ids = [...positions.map(({ id }) => id), ...history.map(({ position }) => position.id)];
-  if (new Set(ids).size !== ids.length) throw new Error('شناسهٔ تکراری در موقعیت‌ها وجود دارد.');
-  return { positions, history };
 }
 
 function CollateralEditor({ position, sale, openPositions, onChange }: {
@@ -1147,7 +1111,7 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
     const timer = window.setInterval(() => void refresh(), 5000);
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [insCode, fundSymbol]);
-  async function persist(update: (current: PositionLedger) => PositionLedger) {
+  async function persist(update: (current: PositionLedger) => PositionLedger, backupBeforeRestore = false) {
     if (writing.current) return false;
     writing.current = true;
     function commit() {
@@ -1155,6 +1119,7 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
       const next = update(raw ? decodeLedger(raw) : emptyLedger);
       const collateralErrors = validateCollateralAssignments(next.positions);
       if (collateralErrors.length) throw new Error(collateralErrors[0]);
+      if (backupBeforeRestore) window.localStorage.setItem(RECOVERY_STORAGE_KEY, raw ?? JSON.stringify({ version: 3, ...emptyLedger }));
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 3, ...next }));
       setLedger(next);
       setError('');
@@ -1168,6 +1133,16 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
     } finally {
       writing.current = false;
     }
+  }
+
+  async function restoreBackup(incoming: PositionLedger, mode: 'merge' | 'replace') {
+    const restored = await persist(current => mode === 'replace' ? incoming : mergePositionLedgers(current, incoming), true);
+    if (restored) {
+      setSelectedId('');
+      setSelectedActivePortfolio('');
+      setMessage('پشتیبان بازیابی شد. نسخهٔ قبل از بازیابی هم در این مرورگر نگهداری شده است.');
+    }
+    return restored;
   }
 
   async function save(position: OptionPosition) {
@@ -1262,6 +1237,11 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
         </>}
       </div>
     </div>
+    {loaded && !editing && !exiting && !rolling && <PositionsBackup ledger={{ positions, history }} onRestore={restoreBackup} />}
+    {selected && !showHistory && !editing && !exiting && !rolling && <div className="my-3"><DataFreshness sources={[
+      { label: `دارایی پایهٔ ${selected.name}`, fetchedAt: books[insCode]?.fetchedAt ?? '', healthy: !!books[insCode] },
+      ...(fundSymbol ? [{ label: `صندوق ${fundSymbol}`, fetchedAt: selectedFundQuote?.book?.fetchedAt ?? '', healthy: !!selectedFundQuote?.book && !selectedFundQuote.error, error: selectedFundQuote?.error }] : []),
+    ]} /></div>}
     {error && <p className="position-notice position-notice-error" role="alert">{error}</p>}
     {message && <output className="position-success block">{message}</output>}
     {!loaded ? <p className="p-10 text-center">در حال خواندن موقعیت‌ها…</p>

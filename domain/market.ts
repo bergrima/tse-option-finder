@@ -25,7 +25,11 @@ export type OptionRow = {
 
 export type OptionsApiResponse = {
   data: OptionRow[];
-  meta: { fetchedAt: string; warnings?: string[] };
+  meta: {
+    fetchedAt: string;
+    warnings?: string[];
+    sources?: { label: string; fetchedAt: string; healthy: boolean; error?: string }[];
+  };
 };
 
 export type UnderlyingOrderBook = {

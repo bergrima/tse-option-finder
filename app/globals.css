@@ -81,7 +81,7 @@ body {
 button, input, select { font-family: inherit; }
 
 .app-header {
-  position: sticky; top: 0; z-index: 30;
+  position: sticky; top: 0; z-index: 50;
   border-bottom: 1px solid rgb(15 23 42 / 8%);
   background: rgb(255 255 255 / 88%);
   box-shadow: 0 1px 20px rgb(15 23 42 / 3%);

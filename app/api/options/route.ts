@@ -1,8 +1,10 @@
 import { fetchTsetmcJson } from '@/lib/tsetmc-api';
+import { oldestQuoteTimestamp } from '@/lib/data-freshness';
+import { createResponseCache } from '@/lib/response-cache';
 
 type Market = { code: 1 | 2; name: 'بورس' | 'فرابورس' };
 type RawOption = Record<string, unknown>;
-type OptionSnapshot = ReturnType<typeof makeOption>;
+type OptionSnapshot = ReturnType<typeof makeOption> & { quoteFetchedAt: string };
 
 const MARKETS: Market[] = [
   { code: 1, name: 'بورس' },
@@ -78,7 +80,6 @@ function makeOption(row: RawOption, market: Market, kind: 'C' | 'P') {
 }
 
 async function fetchMarket(market: Market) {
-  const quoteFetchedAt = new Date().toISOString();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
@@ -92,6 +93,7 @@ async function fetchMarket(market: Market) {
     const raw = payload.instrumentOptMarketWatch;
     if (!Array.isArray(raw))
       throw new Error(`${market.name}: ساختار داده نامعتبر است`);
+    const quoteFetchedAt = new Date().toISOString();
     return raw
       .flatMap((row) => [
         makeOption(row, market, 'C'),
@@ -104,10 +106,11 @@ async function fetchMarket(market: Market) {
   }
 }
 
-export async function GET() {
+async function loadSnapshot() {
   const results = await Promise.allSettled(MARKETS.map(fetchMarket));
   const data: OptionSnapshot[] = [];
   const warnings: string[] = [];
+  const sources: { label: string; fetchedAt: string; healthy: boolean; error?: string }[] = [];
   const now = Date.now();
 
   results.forEach((result, index) => {
@@ -115,6 +118,7 @@ export async function GET() {
     if (result.status === 'fulfilled') {
       marketCache.set(market.code, { data: result.value, fetchedAt: now });
       data.push(...result.value);
+      sources.push({ label: market.name, fetchedAt: oldestQuoteTimestamp(result.value), healthy: true });
       return;
     }
 
@@ -123,6 +127,7 @@ export async function GET() {
         ? result.reason.message
         : String(result.reason);
     const cached = marketCache.get(market.code);
+    sources.push({ label: market.name, fetchedAt: cached ? oldestQuoteTimestamp(cached.data) : '', healthy: false, error: reason });
     if (cached && now - cached.fetchedAt <= STALE_MARKET_TTL_MS) {
       data.push(...cached.data);
       warnings.push(
@@ -148,10 +153,16 @@ export async function GET() {
     {
       data,
       meta: {
-        fetchedAt: new Date().toISOString(),
+        fetchedAt: oldestQuoteTimestamp(data),
         warnings,
+        sources,
       },
     },
     { headers: { 'Cache-Control': 'no-store, max-age=0' } },
   );
+}
+
+const getSnapshot = createResponseCache(loadSnapshot);
+export async function GET() {
+  return getSnapshot();
 }

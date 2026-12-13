@@ -13,8 +13,14 @@ export async function fetchDeduped(
 ) {
   if (signal?.aborted) throw abortError();
 
+  // A long-running dashboard may visit hundreds of symbols. Keep expired
+  // quote bodies from accumulating across those visits.
+  for (const [key, value] of responseCache) {
+    if (value.expiresAt <= Date.now()) responseCache.delete(key);
+  }
+
   const cached = responseCache.get(url);
-  if (cached && cached.expiresAt > Date.now()) return cached.response.clone();
+  if (ttlMs > 0 && cached && cached.expiresAt > Date.now()) return cached.response.clone();
   if (cached) responseCache.delete(url);
 
   let request = inFlight.get(url);
@@ -22,6 +28,7 @@ export async function fetchDeduped(
     request = fetch(url, { cache: 'no-store' })
       .then((response) => {
         if (response.ok && ttlMs > 0) {
+          if (responseCache.size >= 100) responseCache.delete(responseCache.keys().next().value!);
           responseCache.set(url, {
             expiresAt: Date.now() + ttlMs,
             response: response.clone(),
@@ -33,7 +40,13 @@ export async function fetchDeduped(
     inFlight.set(url, request);
   }
 
-  const response = await request;
+  // One consumer leaving must not cancel another consumer's shared request,
+  // but it must stop waiting immediately rather than waiting for the network.
+  const response = signal ? await new Promise<Response>((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    request.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  }) : await request;
   if (signal?.aborted) throw abortError();
   return response.clone();
 }

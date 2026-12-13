@@ -64,6 +64,9 @@ import { useColumnLayout } from '@/hooks/use-column-layout';
 import { useStrategyCollateral } from '@/components/strategy-collateral-filter';
 import { quoteStrategyCollateral } from '@/lib/strategy-collateral';
 import { effectiveYtm, formatSignedPercent, formatYtm, normalizePersian, percentDistance } from '@/lib/format';
+import { DataFreshness } from '@/components/data-freshness';
+import { oldestQuoteTimestamp } from '@/lib/data-freshness';
+import { recordTiming } from '@/lib/performance-metrics';
 import { fetchDeduped } from '@/lib/api-client';
 
 const number = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
@@ -339,10 +342,12 @@ export function HedgedBullCallSpread({
     ...new Map(callGroups.map(([row]) => [expiryKey(row), expiryLabel(row)])),
   ].sort((a, b) => collator.compare(a[1], b[1]));
 
-  const opportunities = useMemo(() => {
-    if (!validCapital || !validRate) return [];
+  const calculation = useMemo(() => {
+    if (!validCapital || !validRate) return { items: [], durationMs: null };
+    // oxlint-disable-next-line react/react-compiler -- Diagnostic timing does not affect the financial result.
+    const started = performance.now();
     const today = new Date(clock.day).toISOString().slice(0, 10);
-    return callGroups.flatMap((group) => {
+    const items = callGroups.flatMap((group) => {
       const [first] = group;
       const book = allSymbols ? books[first.underlyingInsCode] : selectedBook;
       const kind = book?.assetKind;
@@ -355,14 +360,14 @@ export function HedgedBullCallSpread({
       );
       const accrualDays = fixedIncomeAccrualDays(today, first.maturity, first.daysToMaturity);
       const calls = [...group].sort((a, b) => a.strikePrice - b.strikePrice);
-      return calls.flatMap((long, index) =>
-        calls.slice(index + 1).flatMap((short) => {
-          if (ceiling !== null && ceiling.price < long.strikePrice) return [];
-          const spot = underlyingSpot(long, book);
-          const buyStrikeReach = estimateHedgedStrikeReach(
-            long.strikePrice, spot, long.maturity, book, clock, long.maturityJalali,
-          );
-          if (buyStrikeReach?.reachable === false) return [];
+      // Calendar and strike reach depend on a single call, not on its partner.
+      // Compute once per call instead of once for every spread combination.
+      const reaches = new Map(calls.map(call => [call.id, estimateHedgedStrikeReach(
+        call.strikePrice, underlyingSpot(call, book), call.maturity, book, clock, call.maturityJalali,
+      )]));
+      return calls.flatMap((long, index) => {
+        if ((ceiling !== null && ceiling.price < long.strikePrice) || reaches.get(long.id)?.reachable === false) return [];
+        return calls.slice(index + 1).flatMap((short) => {
 
           const guarantee = quoteStrategyCollateral('hedged-bull-call-spread', collateralFilter, collateralHolding, long, short, 1, book.closingPrice);
           if (!guarantee) return [];
@@ -391,14 +396,16 @@ export function HedgedBullCallSpread({
               short,
               active,
               maxReturnYtm,
-              sellStrikeReach: estimateHedgedStrikeReach(short.strikePrice, spot, short.maturity, book, clock, short.maturityJalali),
+              sellStrikeReach: reaches.get(short.id) ?? null,
               ceiling,
               ...result,
             },
           ];
-        }),
-      );
+        });
+      });
     });
+    // oxlint-disable-next-line react/react-compiler -- Diagnostic timing is reported after commit.
+    return { items, durationMs: performance.now() - started };
   }, [
     allSymbols,
     dailyRate,
@@ -412,6 +419,10 @@ export function HedgedBullCallSpread({
     validCapital,
     validRate,
   ]);
+  const opportunities = calculation.items;
+  useEffect(() => {
+    if (calculation.durationMs !== null) recordTiming('محاسبهٔ هجد', calculation.durationMs);
+  }, [calculation]);
   const filtered = useMemo(() => {
     const activeFilters = Object.entries(columnFilters).flatMap(([key, filter]) =>
       filter && isSortableColumn(key) ? [{ readValue: columnSortValues[key], filter }] : []
@@ -896,6 +907,11 @@ export function HedgedBullCallSpread({
           />
         </div>
       </div>
+      {allSymbols && <div className="mt-3"><DataFreshness sources={[{
+        label: 'دارایی‌های پایهٔ هجد',
+        fetchedAt: oldestQuoteTimestamp(Object.values(books).filter((book): book is UnderlyingOrderBook => !!book).map(book => ({ quoteFetchedAt: book.fetchedAt }))),
+        healthy: !pendingKinds && failedKinds.length === 0,
+      }]} /></div>}
       {allSymbols && (failedKinds.length > 0 || unsupportedKinds > 0) && (
         <details className="mb-3 rounded border border-amber-300 p-3 text-sm">
           <summary>

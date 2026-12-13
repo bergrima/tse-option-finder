@@ -8,6 +8,7 @@ import { formatNumber, normalizePersian } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
+import { verifyOptionOrder } from '@/lib/verify-order-quote';
 import { checkExtension, connectionLabels, requestExtension, type ExtensionConnection } from '@/lib/rivas-extension';
 
 export function BullCallOrderPanel({ long, short, active, sizing, budgetActive, onClose }: {
@@ -47,9 +48,11 @@ export function BullCallOrderPanel({ long, short, active, sizing, budgetActive, 
   }
 
   async function prepareOrder(side: 'buy' | 'sell', option: OptionRow, price: number) {
+    if (!ready || sending) return;
     setSending(true);
-    setStatus('در حال انتقال مشخصات سفارش به افزونه ریواس…');
+    setStatus('در حال بررسی دوبارهٔ قیمت و حجم سرخط…');
     try {
+      await verifyOptionOrder({ side, price, quantity }, option);
       if (!extensionConnected) {
         setConnection('checking');
         const result = await checkExtension();
@@ -73,6 +76,8 @@ export function BullCallOrderPanel({ long, short, active, sizing, budgetActive, 
         setConnection('unavailable');
         setStatus('افزونه پاسخ معتبر نداد. تب ریواس و اتصال افزونه را بررسی کن.');
       }
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'آماده‌سازی سفارش انجام نشد.');
     } finally {
       setSending(false);
     }

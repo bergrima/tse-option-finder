@@ -1,5 +1,6 @@
 'use client';
 
+import { verifyOptionOrder, verifyUnderlyingOrder } from '@/lib/verify-order-quote';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { OptionRow } from '@/domain/market';
@@ -49,8 +50,10 @@ export function ConversionOrderPanel({ call, put, active, callQuantity, putQuant
   async function prepareOrder(order: RivasOrder) {
     if (!ready || sending || order.side === 'sell' && !saleCollateral) return;
     setSending(true);
-    setStatus('در حال انتقال مشخصات سفارش به افزونه ریواس…');
+    setStatus('در حال بررسی دوبارهٔ قیمت و حجم سرخط…');
     try {
+      if (normalizePersian(order.ticker) === normalizePersian(call.underlying)) await verifyUnderlyingOrder(order, call.underlyingInsCode);
+      else await verifyOptionOrder(order, normalizePersian(order.ticker) === normalizePersian(call.ticker) ? call : put);
       if (connection !== 'connected') {
         setConnection('checking');
         const result = await checkExtension(true);
@@ -72,8 +75,8 @@ export function ConversionOrderPanel({ call, put, active, callQuantity, putQuant
         setConnection('unavailable');
         setStatus('افزونه پاسخ معتبر نداد. تب ریواس و اتصال افزونه را بررسی کن.');
       }
-    } catch {
-      setStatus('انتقال یا کپی سفارش انجام نشد. مشخصات را از همین کارت بردار.');
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'انتقال یا کپی سفارش انجام نشد.');
     } finally {
       setSending(false);
     }
