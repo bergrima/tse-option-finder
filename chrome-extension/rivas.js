@@ -396,8 +396,11 @@
     if (id) void chrome.runtime.sendMessage({ type: 'rivas-consume', id }).catch(() => {});
   });
 
-  chrome.runtime.onMessage.addListener((message) => {
-    if (message.type === 'rivas-draft') receive(message.draft);
+  chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+    if (message.type !== 'rivas-draft') return false;
+    receive(message.draft);
+    respond({ accepted: true, draftId: message.draft?.id });
+    return false;
   });
   void chrome.runtime.sendMessage({ type: 'rivas-pending' }).then((result) => receive(result?.draft));
 })();

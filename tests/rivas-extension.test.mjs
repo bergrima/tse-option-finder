@@ -18,17 +18,18 @@ test('the local page bridge returns the extension version and connection capabil
   runInNewContext(bridgeSource, {
     window, location: { origin },
     chrome: { runtime: {
-      getManifest: () => ({ version: '1.1.2' }),
-      async sendMessage() { return { ok: true, collateralSelection: true, tabReuse: true }; },
+      getManifest: () => ({ version: '1.1.3' }),
+      async sendMessage() { return { ok: true, collateralSelection: true, tabReuse: true, deliveryAck: true }; },
     } },
   });
   await listener({ source: window, origin, data: { source: 'option-finder', type: 'rivas-ping', requestId: 'ping' } });
   assert.equal(posted[0].requestId, 'ping');
-  assert.equal(posted[0].version, '1.1.2');
+  assert.equal(posted[0].version, '1.1.3');
   assert.equal(posted[0].tabReuse, true);
+  assert.equal(posted[0].deliveryAck, true);
 });
 
-function serviceWorker({ initialTabs, minimizedWindows = [] } = {}) {
+function serviceWorker({ initialTabs, minimizedWindows = [], deliveryReply = { accepted: true } } = {}) {
   const session = new Map();
   const tabs = initialTabs ?? [{ id: 25, windowId: 2, url: 'https://rivas.irfarabi.com/', active: false }];
   const delivered = [];
@@ -51,7 +52,10 @@ function serviceWorker({ initialTabs, minimizedWindows = [] } = {}) {
         return tab;
       },
       async update(id) { activated.push(id); },
-      async sendMessage(id, message) { delivered.push({ id, message }); },
+      async sendMessage(id, message) {
+        delivered.push({ id, message });
+        return { ...deliveryReply, draftId: message.draft.id };
+      },
       onRemoved: { addListener() {} },
     },
     windows: {
@@ -105,6 +109,15 @@ test('an existing Rivas tab in another Chrome window is reused and focused', asy
   assert.equal(worker.windowUpdates[0].id, 7);
   assert.equal(worker.windowUpdates[0].options.state, 'normal');
   assert.equal(worker.windowUpdates[1].options.focused, true);
+});
+
+test('an existing Rivas tab must acknowledge the draft or request a refresh', async () => {
+  const worker = serviceWorker({ deliveryReply: null });
+  const result = await worker.send({ type: 'rivas-prepare', order }, finder);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'rivas-refresh-required');
+  assert.equal(result.draftQueued, true);
+  assert.equal((await worker.send({ type: 'rivas-pending' }, rivas)).draft.quantity, order.quantity);
 });
 
 test('when no Rivas tab exists, only one is opened and reused by later requests', async () => {
@@ -251,13 +264,14 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
   const consumed = [];
   let clock = Date.now();
   const draft = { ...request, id: 'fixture', expiresAt: clock + 60_000 };
+  let rivasListener;
   runInNewContext(formSource, {
     document, HTMLElement: Element, HTMLInputElement: Input,
     getComputedStyle: () => ({ visibility: 'visible' }), Event,
     Date: { now: () => clock },
     setInterval: () => 1, clearInterval() {}, setTimeout: (callback, delay) => { clock += delay; callback(); },
     chrome: { runtime: {
-      onMessage: { addListener() {} },
+      onMessage: { addListener(callback) { rivasListener = callback; } },
       async sendMessage(message) {
         if (message.type === 'rivas-pending') return { draft };
         if (message.type === 'rivas-consume') consumed.push(message.id);
@@ -265,8 +279,18 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
       },
     } },
   });
-  return { price, quantity, submit, consumed, position, otherPosition, collateralConfirm, collateralSummary, overlay };
+  return { price, quantity, submit, consumed, position, otherPosition, collateralConfirm, collateralSummary, overlay, rivasListener };
 }
+
+test('the Rivas content script acknowledges an incoming draft', () => {
+  const page = formPage({ ticker: 'نماد دیگر' });
+  let reply;
+  const next = { ...order, id: 'next', expiresAt: Date.now() + 60_000 };
+  const handled = page.rivasListener({ type: 'rivas-draft', draft: next }, {}, (value) => { reply = value; });
+  assert.equal(handled, false);
+  assert.equal(reply.accepted, true);
+  assert.equal(reply.draftId, 'next');
+});
 
 test('the extension fills a verified buy form without activating its submit button', async () => {
   const page = formPage();

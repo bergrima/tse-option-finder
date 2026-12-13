@@ -9,7 +9,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 type RivasOrder = { side: 'buy' | 'sell'; ticker: string; price: number; quantity: number; collateralTicker?: string };
-type ExtensionReply = { ok: boolean; version?: string; collateralSelection?: boolean; tabReuse?: boolean; error?: string };
+type ExtensionReply = {
+  ok: boolean;
+  version?: string;
+  collateralSelection?: boolean;
+  tabReuse?: boolean;
+  deliveryAck?: boolean;
+  pendingLoad?: boolean;
+  draftQueued?: boolean;
+  error?: string;
+};
 type ExtensionConnection = 'checking' | 'connected' | 'outdated' | 'unavailable' | 'unsupported-origin';
 
 function requestExtension(type: 'rivas-ping' | 'rivas-prepare', order?: RivasOrder): Promise<ExtensionReply | null> {
@@ -29,7 +38,8 @@ function requestExtension(type: 'rivas-ping' | 'rivas-prepare', order?: RivasOrd
           event.data?.source === 'option-finder-rivas-extension' && event.data.requestId === requestId) {
         const reply: ExtensionReply = event.data;
         if (reply.ok || !lastReply?.ok) lastReply = reply;
-        if (reply.ok && (type === 'rivas-prepare' || (reply.collateralSelection && reply.tabReuse))) finish(reply);
+        if (type === 'rivas-prepare' ||
+          (reply.ok && reply.collateralSelection && reply.tabReuse && reply.deliveryAck)) finish(reply);
       }
     }
     function send() {
@@ -44,7 +54,7 @@ async function checkExtension(): Promise<ExtensionConnection> {
   if (!['http://localhost:3000', 'http://127.0.0.1:3000'].includes(window.location.origin)) return 'unsupported-origin';
   const reply = await requestExtension('rivas-ping');
   if (!reply?.ok) return 'unavailable';
-  return reply.collateralSelection && reply.tabReuse ? 'connected' : 'outdated';
+  return reply.collateralSelection && reply.tabReuse && reply.deliveryAck ? 'connected' : 'outdated';
 }
 
 const connectionLabels: Record<ExtensionConnection, string> = {
@@ -108,9 +118,16 @@ export function BullCallOrderPanel({ long, short, active, sizing, budgetActive, 
         side, ticker: normalizePersian(option.ticker), price, quantity,
         ...(side === 'sell' ? { collateralTicker: normalizePersian(long.ticker) } : {}),
       });
-      if (!result?.ok) setConnection('unavailable');
-      setStatus(result?.ok ? 'پیش‌نویس به افزونه ریواس رسید. نتیجه پرکردن فرم را در ریواس بررسی کن.'
-        : 'افزونه پاسخ معتبر نداد. تب ریواس و اتصال افزونه را بررسی کن.');
+      if (result?.ok) {
+        setStatus(result.pendingLoad
+          ? 'تب جدید ریواس باز شد. پس از بارگذاری، افزونه فرم سفارش را آماده می‌کند.'
+          : 'پیش‌نویس به افزونه داخل تب ریواس رسید. نتیجه پرکردن فرم را در ریواس بررسی کن.');
+      } else if (result?.error === 'rivas-refresh-required') {
+        setStatus('تب ریواس اسکریپت فعال افزونه را ندارد. همان تب ریواس را با Ctrl+R تازه‌سازی کن؛ پیش‌نویس ذخیره شده و پس از بارگذاری اجرا می‌شود.');
+      } else {
+        setConnection('unavailable');
+        setStatus('افزونه پاسخ معتبر نداد. تب ریواس و اتصال افزونه را بررسی کن.');
+      }
     } finally {
       setSending(false);
     }

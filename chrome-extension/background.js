@@ -38,9 +38,18 @@ async function queueOrder(order, sender) {
   const window = await chrome.windows.get(tab.windowId);
   if (window.state === 'minimized') await chrome.windows.update(tab.windowId, { state: 'normal' });
   await chrome.windows.update(tab.windowId, { focused: true });
-  // A newly loaded content script also requests the draft on startup.
-  try { await chrome.tabs.sendMessage(tab.id, { type: 'rivas-draft', draft }); } catch { /* Page still loading or signed out. */ }
-  return { ok: true };
+  // An existing Rivas tab may still contain the content script from before the
+  // extension was reloaded. Only report success when the current script
+  // explicitly acknowledges this draft. A newly created tab requests the
+  // stored draft itself when it finishes loading.
+  if (existing) {
+    try {
+      const delivery = await chrome.tabs.sendMessage(tab.id, { type: 'rivas-draft', draft });
+      if (delivery?.accepted === true && delivery.draftId === draft.id) return { ok: true };
+    } catch { /* Missing or disconnected content script. */ }
+    return { ok: false, error: 'rivas-refresh-required', draftQueued: true };
+  }
+  return { ok: true, pendingLoad: true };
 }
 
 async function pending(tabId) {
@@ -61,7 +70,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!fromFinder && !fromRivas) return false;
 
   async function handle() {
-    if (fromFinder && message.type === 'rivas-ping') return { ok: true, collateralSelection: true, tabReuse: true };
+    if (fromFinder && message.type === 'rivas-ping') {
+      return { ok: true, collateralSelection: true, tabReuse: true, deliveryAck: true };
+    }
     if (fromFinder && message.type === 'rivas-prepare') return queueOrder(message.order, sender);
     if (fromRivas && message.type === 'rivas-pending') return { ok: true, draft: await pending(sender.tab.id) };
     if (fromRivas && message.type === 'rivas-consume') {
