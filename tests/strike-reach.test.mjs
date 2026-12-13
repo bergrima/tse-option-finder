@@ -9,7 +9,7 @@ const source = readFileSync(
 const { outputText } = transpileModule(source, {
   compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
 });
-const { estimateExpiryCeiling, formatJalaliMaturity, isOptionTradingSession, tehranMarketClock } =
+const { estimateExpiryCeiling, estimateHedgedStrikeReach, formatJalaliMaturity, isOptionTradingSession, tehranMarketClock } =
   await import(
     `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
   );
@@ -115,6 +115,35 @@ assert.equal(
 );
 assert.equal(estimateExpiryCeiling('20280320', book, intraday), null);
 assert.equal(estimateExpiryCeiling('2026-02-31', book, intraday), null);
+
+const reach = (strike, overrides = {}, maturity = '20261109', clock = intraday) =>
+  estimateHedgedStrikeReach(strike, 1000, maturity, { ...book, ...overrides }, clock);
+assert.deepEqual(reach(1090), {
+  dailyPercent: 3, distancePercent: 9, requiredDays: 3,
+  workingDays: 2, availableDays: 3, reachable: true,
+});
+assert.equal(reach(1091).reachable, false);
+// The buy strike is the unconditional eligibility gate; the higher sell
+// strike is the optional maximum-profit filter, using the same rule.
+assert.equal(reach(1060).reachable, true);
+assert.equal(reach(1120).reachable, false);
+assert.equal(reach(1090, {}, '20261109', afterClose).reachable, false);
+assert.equal(reach(1030, {}, '20261107').reachable, true); // Expiry counts once.
+assert.equal(reach(1031, {}, '20261107').reachable, false);
+assert.equal(reach(900).requiredDays, 0); // Already beyond the buy strike.
+const leveraged = { assetKind: 'equity-etf', maximumPrice: 1060 };
+assert.equal(reach(1180, leveraged).dailyPercent, 6);
+assert.equal(reach(1180, leveraged).reachable, true);
+assert.equal(reach(1181, leveraged).reachable, false);
+assert.equal(reach(1180, { ...leveraged, maximumPrice: 0, assetType: 'صندوق اهرمی' }).reachable, true);
+assert.equal(reach(1090, { assetKind: 'equity-etf', maximumPrice: 1030 }).dailyPercent, 3);
+assert.equal(reach(1090, { assetKind: 'equity-etf', maximumPrice: 0 }), null);
+assert.equal(reach(1090, { assetKind: 'equity-etf', maximumPrice: 1050 }), null);
+assert.equal(estimateHedgedStrikeReach(1090, 0, '20261109', book, intraday), null);
+assert.equal(reach(1090, {}, '20261106'), null);
+assert.equal(reach(1090, {}, '20280320'), null);
+assert.equal(reach(1090, {}, '2026-12-26', holidayEve).availableDays, 1);
+assert.equal(estimateHedgedStrikeReach(1090, 1000, '', book, intraday, '۱۴۰۵/۰۸/۱۸').availableDays, 3);
 console.log(
   'Jalali dates, symbol-specific ceilings, session cutoffs, holidays, and unknown results passed.',
 );

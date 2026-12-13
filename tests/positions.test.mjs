@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { moduleUrl } from './module-loader.mjs';
 
 const fees = JSON.parse(readFileSync(new URL('../backend/financial_service/fees.json', import.meta.url), 'utf8'));
-const { calculatePositionExit, cashCollateralAt, entryCashflow, expiryOutcome, currentPositionValue, expiryRisk, validateCollateralAssignments, validatePosition, isOptionPosition, restoreOptionPosition, removeManualPositionExtras, rollProtectivePut, daysUntilExpiry, positionDate, tehranToday, positionLegEntry, positionExerciseCosts, positionLegForEditing, positionCloseFee, roundPositionFee, fixedIncomeAccrualDays, fixedIncomeNetReturn, fixedIncomeValue, realizedYtmPercent, fixedIncomeOpportunityCost, hedgedOpportunityAtExpiry, positionCapitalBasis, summarizePositionHistory, POSITION_FEES, POSITION_STRATEGIES } = await import(moduleUrl('../lib/positions.ts'));
+const { calculatePositionExit, cashCollateralAt, entryCashflow, expiryOutcome, currentPositionValue, expiryRisk, validateCollateralAssignments, validatePosition, isOptionPosition, restoreOptionPosition, removeManualPositionExtras, rollProtectivePut, daysUntilExpiry, positionDate, tehranToday, positionLegEntry, positionExerciseCosts, positionLegForEditing, positionCloseFee, roundPositionFee, fixedIncomeAccrualDays, fixedIncomeNetReturn, fixedIncomeValue, realizedYtmPercent, fixedIncomeOpportunityCost, hedgedOpportunityAtExpiry, positionCapitalBasis, summarizePositionHistory, positionPortfolioName, POSITION_FEES, POSITION_STRATEGIES } = await import(moduleUrl('../lib/positions.ts'));
 const now = Date.parse('2026-11-02T08:00:00Z');
 const leg = (kind, side, changes = {}) => ({ id: `${kind}-${side}`, kind, side, ticker: kind === 'stock' ? 'اهرم' : `${kind}-1`, quantity: kind === 'stock' ? 2000 : 2, contractSize: kind === 'stock' ? 1 : 1000, strike: kind === 'stock' ? 0 : 68000, entryPrice: kind === 'stock' ? 67850 : kind === 'call' ? 3000 : 1000, entryMode: 'auto', entryBasis: 'unit', market: 'بورس', entryFee: 0, exerciseFee: 0, manualMark: null, ...changes });
 const position = (changes = {}) => ({ id: 'position-1', name: 'کانورژن اهرم', strategy: 'conversion', underlying: 'اهرم', underlyingInsCode: '123', assetKind: 'equity-etf', openedOn: '2026-11-01', expiry: '2026-12-16', legs: [leg('stock', 'buy'), leg('call', 'sell'), leg('put', 'buy')], extraEntryCosts: 200, closeCosts: 300, expiryCosts: 400, capital: 140000000, notes: '', ...changes });
@@ -19,6 +19,16 @@ assert.equal(positionCapitalBasis({ ...conversion, capital: 1 }), -entryCashflow
 assert.equal(POSITION_STRATEGIES['short-call'], 'Short Call');
 assert.equal(POSITION_STRATEGIES['short-put'], 'Short Put');
 assert.equal(POSITION_STRATEGIES.custom, 'Custom Strategy');
+
+const namedPortfolio = position({ portfolioName: 'سبد درآمدی' });
+assert.equal(isOptionPosition(namedPortfolio), true);
+assert.equal(restoreOptionPosition(JSON.parse(JSON.stringify(namedPortfolio))).portfolioName, 'سبد درآمدی');
+assert.equal(positionPortfolioName(position()), '');
+assert.equal(positionPortfolioName(position({ portfolioName: '  سبد   يكم  ' })), 'سبد یکم');
+for (const portfolioName of [null, 123, {}, 'الف'.repeat(101)]) {
+  assert.equal(isOptionPosition(position({ portfolioName })), false);
+}
+
 
 const shortPut = position({ strategy: 'short-put', legs: [leg('put', 'sell', { manualMark: 800 })] });
 const cash = { kind: 'cash', amount: 36_500_000, annualRatePercent: 10 };
@@ -46,7 +56,7 @@ const history = [
   { position: securePut, exit: { date: '2026-11-05' }, result: cashExit },
 ];
 const period = summarizePositionHistory(history, '2026-11-02', '2026-11-04');
-assert.deepEqual(period.rows.map(({ initialAmount }) => initialAmount), [null, 3_000, 1_000]);
+assert.deepEqual(period.rows.map(({ initialAmount }) => initialAmount), [1_000, 3_000, null]);
 assert.deepEqual([period.initialAmount, period.profit, period.returnPercent], [4_000, 90, 2.25]);
 const profitable = summarizePositionHistory(history, '2026-11-02', '2026-11-04', ({ result }) => result.profit > 0);
 assert.deepEqual([profitable.initialAmount, profitable.profit, profitable.returnPercent], [1_000, 110, 11]);
@@ -54,6 +64,16 @@ assert.equal(summarizePositionHistory(history, '2026-11-04', '2026-11-04').retur
 assert.equal(summarizePositionHistory(history, '2026-11-05', '').initialAmount, cash.amount);
 assert.equal(summarizePositionHistory(history, '', '2026-11-02').rows.length, 1);
 assert.equal(summarizePositionHistory(history, '2026-11-06', '').rows.length, 0);
+const groupedHistory = history.map((item, index) => ({ ...item, position: { ...item.position,
+  ...(index === 0 || index === 2 ? { portfolioName: 'سبد درآمدی' } : index === 1 ? { portfolioName: 'سبد دیگر' } : {}) } }));
+const basketSummary = summarizePositionHistory(groupedHistory, '2026-11-02', '2026-11-04',
+  ({ position }) => positionPortfolioName(position) === 'سبد درآمدی');
+assert.equal(basketSummary.rows.length, 2);
+assert.deepEqual([basketSummary.initialAmount, basketSummary.profit, basketSummary.returnPercent], [1000, 110, 11]);
+assert.deepEqual(basketSummary.rows.map(item => item.exitDate), ['2026-11-02', '2026-11-04']);
+assert.equal(summarizePositionHistory(groupedHistory, '', '', ({ position }) => positionPortfolioName(position) === '').rows.length, 1);
+assert.equal(summarizePositionHistory(groupedHistory, '', '', ({ position }) => positionPortfolioName(position) === 'سبد ناموجود').rows.length, 0);
+
 const expiry = { method: 'expiry', date: securePut.expiry, costs: 0, fundProceeds: null, price: 70000, priceSource: 'manual', settlements: [{ physical: 0, cash: 0, cashflow: 0 }] };
 assert.equal(calculatePositionExit(securePut, expiry, expiry.date).profit - calculatePositionExit(shortPut, expiry, expiry.date).profit, 450_000);
 const collateralMarket = { rows: [], fetchedAt: '', healthy: false, now };

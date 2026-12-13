@@ -150,6 +150,50 @@ export function isOptionTradingSession(now: number) {
   return isTradingDay(day) && minutes >= 9 * 60 && minutes < 12 * 60 + 30;
 }
 
+// User-defined linear reachability rule, independent of the compounded ceiling.
+export function estimateHedgedStrikeReach(
+  strike: number,
+  spot: number,
+  maturity: string,
+  book: UnderlyingOrderBook | null | undefined,
+  clock: ReturnType<typeof tehranMarketClock>,
+  jalaliMaturity = '',
+) {
+  const expiry = maturityDay(maturity, jalaliMaturity);
+  if (expiry === null || clock.day < calendarStart || expiry > calendarEnd ||
+    expiry < clock.day || !Number.isFinite(spot) || spot <= 0 ||
+    !Number.isFinite(strike) || strike <= 0) return null;
+
+  const assetType = (book?.assetType ?? '').replaceAll('ي', 'ی').replaceAll('ك', 'ک');
+  let dailyPercent: 3 | 6 | null = null;
+  if (book?.assetKind === 'stock') dailyPercent = 3;
+  else if (assetType.includes('اهرم')) dailyPercent = 6;
+  else if (book?.assetKind === 'equity-etf') {
+    const reference = book.thresholdDate && book.thresholdDate !== book.marketDate
+      ? book.closingPrice : book.yesterday;
+    const upper = reference && reference > 0
+      ? ((book.maximumPrice ?? 0) / reference - 1) * 100 : Number.NaN;
+    if (Math.abs(upper - 6) < 0.15) dailyPercent = 6;
+    else if (Math.abs(upper - 3) < 0.15) dailyPercent = 3;
+  } else if (book?.assetKind === 'mixed-etf' || book?.assetKind === 'fixed-income-etf') {
+    dailyPercent = 3;
+  }
+  if (dailyPercent === null) return null;
+
+  const sessionEnd = book?.assetKind === 'fixed-income-etf' ? 18 * 60 : 12 * 60 + 30;
+  let workingDays = 0;
+  for (let day = clock.day; day < expiry; day += DAY) {
+    if (isTradingDay(day) && (day !== clock.day || clock.minutes < sessionEnd)) workingDays++;
+  }
+  const availableDays = workingDays + 1; // Include expiry itself exactly once.
+  const distancePercent = Math.max(0, (strike - spot) / spot * 100);
+  const requiredDays = distancePercent / dailyPercent;
+  return {
+    dailyPercent, distancePercent, requiredDays, workingDays, availableDays,
+    reachable: requiredDays <= availableDays + 1e-10,
+  };
+}
+
 export function estimateExpiryCeiling(
   maturity: string,
   book: UnderlyingOrderBook | null | undefined,

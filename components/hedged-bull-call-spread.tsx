@@ -56,11 +56,12 @@ import {
 import { LABKHAND_DAILY_RATE_PERCENT, POSITION_ASSET_KINDS, fixedIncomeAccrualDays } from '@/lib/positions';
 import {
   estimateExpiryCeiling,
+  estimateHedgedStrikeReach,
   formatJalaliMaturity,
   tehranMarketClock,
 } from '@/lib/strike-reach';
 import { useColumnLayout } from '@/hooks/use-column-layout';
-import { StrategyCollateralControls, useStrategyCollateral } from '@/components/strategy-collateral-filter';
+import { useStrategyCollateral } from '@/components/strategy-collateral-filter';
 import { quoteStrategyCollateral } from '@/lib/strategy-collateral';
 import { effectiveYtm, formatSignedPercent, formatYtm, normalizePersian, percentDistance } from '@/lib/format';
 import { fetchDeduped } from '@/lib/api-client';
@@ -93,7 +94,7 @@ type HedgeOpportunity = NonNullable<
   long: OptionRow;
   short: OptionRow;
   maxReturnYtm: number;
-  opportunityAdjustedYtm: number;
+  sellStrikeReach: ReturnType<typeof estimateHedgedStrikeReach>;
 };
 
 function underlyingSpot(row: OptionRow, book: UnderlyingOrderBook | null) {
@@ -130,9 +131,6 @@ const columnSortValues = {
   quantity: (item) => item.quantity,
   marketCapacity: (item) => item.marketCapacity,
   spreadCost: (item) => item.spread.entryCost,
-  collateralCapital: (item) => item.collateralCapital,
-  collateralInterest: (item) => item.collateralInterest,
-  opportunityCost: (item) => item.opportunityAdjustedYtm,
   fixedIncomeShare: (item, _book, capital) => item.fixedIncomeCapital / capital * 100,
   minProfit: (item) => item.minProfit,
   maxProfit: (item) => item.maxProfit,
@@ -268,7 +266,7 @@ export function HedgedBullCallSpread({
   onToggleMark: (item: HedgeOpportunity, capital: number, dailyRate: number, spot: number) => void;
 }) {
   const [capitalInput, setCapitalInput] = useState('');
-  const collateral = useStrategyCollateral('hedged-bull-call-spread');
+  const collateral = useStrategyCollateral('hedged-bull-call-spread', true);
   const { filter: collateralFilter, holding: collateralHolding } = collateral;
   const [rateInput, setRateInput] = useState(
     String(LABKHAND_DAILY_RATE_PERCENT),
@@ -287,8 +285,10 @@ export function HedgedBullCallSpread({
   const [page, setPage] = useState(0);
   const [priorities, setPriorities] = useState<SortOrder[]>([]);
   const filterScope = allSymbols ? 'all-symbols' : selectedUnderlying;
+  const [onlyReachable, setOnlyReachable] = useSymbolFilterState(filterScope, false);
   const [columnFilters, setColumnFilters] = useSymbolFilterState<Partial<Record<SortKey, ColumnFilter>>>(filterScope, {});
-  const sorting = priorities.length ? priorities : defaultSorting;
+  const visiblePriorities = priorities.filter(({ id }) => isSortableColumn(id));
+  const sorting = visiblePriorities.length ? visiblePriorities : defaultSorting;
   const scrollRef = useRef<HTMLDivElement>(null);
   const capital = Number(capitalInput);
   const dailyRate = Number(rateInput) / 100;
@@ -358,6 +358,11 @@ export function HedgedBullCallSpread({
       return calls.flatMap((long, index) =>
         calls.slice(index + 1).flatMap((short) => {
           if (ceiling !== null && ceiling.price < long.strikePrice) return [];
+          const spot = underlyingSpot(long, book);
+          const buyStrikeReach = estimateHedgedStrikeReach(
+            long.strikePrice, spot, long.maturity, book, clock, long.maturityJalali,
+          );
+          if (buyStrikeReach?.reachable === false) return [];
 
           const guarantee = quoteStrategyCollateral('hedged-bull-call-spread', collateralFilter, collateralHolding, long, short, 1, book.closingPrice);
           if (!guarantee) return [];
@@ -379,15 +384,6 @@ export function HedgedBullCallSpread({
                   long.daysToMaturity,
                 )
               : Number.NaN;
-          const opportunityAdjustedYtm =
-            result.quantity > 0
-              ? effectiveYtm(
-                  ((result.minProfit - result.fixedIncomeBenchmarkProfit) /
-                    capital) *
-                    100,
-                  long.daysToMaturity,
-                )
-              : Number.NaN;
           return [
             {
               id: `${long.id}-${short.id}`,
@@ -395,7 +391,7 @@ export function HedgedBullCallSpread({
               short,
               active,
               maxReturnYtm,
-              opportunityAdjustedYtm,
+              sellStrikeReach: estimateHedgedStrikeReach(short.strikePrice, spot, short.maturity, book, clock, short.maturityJalali),
               ceiling,
               ...result,
             },
@@ -422,6 +418,7 @@ export function HedgedBullCallSpread({
     );
     return opportunities
       .filter((item) => {
+        if (onlyReachable && item.sellStrikeReach?.reachable === false) return false;
         if (!activeFilters.every(({ readValue, filter }) => matchesColumnFilter(readValue(item, activeBook, capital), filter))) return false;
         if (markedIds.has(item.id)) return true;
         const { active, long, short } = item;
@@ -459,6 +456,7 @@ export function HedgedBullCallSpread({
     expiry,
     markedIds,
     onlyActive,
+    onlyReachable,
     search,
     sorting,
   ]);
@@ -625,28 +623,6 @@ export function HedgedBullCallSpread({
       cell: (item) => (
         <TableCell title={`کارمزد ورود ${money(item.entryFees)}`}>
           {money(item.spread.entryCost)}
-        </TableCell>
-      ),
-    },
-    {
-      id: 'collateralCapital',
-      label: 'تضمین اضافه (ریال)',
-      cell: (item) => <TableCell>{money(item.collateralCapital)}</TableCell>,
-    },
-    {
-      id: 'collateralInterest',
-      label: 'سود روزشمار تضمین',
-      cell: (item) => <TableCell>{money(item.collateralInterest)}</TableCell>,
-    },
-    {
-      id: 'opportunityCost',
-      label: 'YTM حداقل بازده پس از هزینه فرصت',
-      cell: (item) => (
-        <TableCell
-          dir="ltr"
-          title={`بازده سالانه‌شدهٔ اختلاف کف سود استراتژی و سود خالص کل سرمایه در درآمد ثابت (${money(item.fixedIncomeBenchmarkProfit)})`}
-        >
-          {formatYtm(item.opportunityAdjustedYtm)}
         </TableCell>
       ),
     },
@@ -874,8 +850,6 @@ export function HedgedBullCallSpread({
             </div>
           </>
         )}
-        <StrategyCollateralControls strategy="hedged-bull-call-spread" state={collateral} underlying={allSymbols ? undefined : selectedUnderlying}
-          onChange={() => { setPage(0); setChartId(null); setSelectedOrderId(null); }} />
         <div className="w-40">
           <StrategyFilterInput
             groupedInteger
@@ -901,6 +875,14 @@ export function HedgedBullCallSpread({
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-end gap-2">
+        <Button
+          variant={onlyReachable ? 'default' : 'outline'}
+          aria-pressed={onlyReachable}
+          onClick={() => { setOnlyReachable((value) => !value); setPage(0); }}
+          title="حذف ردیف‌های ناممکن طبق فرمول فاصله تا اعمال فروش / ۳ یا ۶؛ ردیف‌های نامشخص باقی می‌مانند."
+        >
+          دارای امکان رسیدن به حداکثر سود
+        </Button>
         <div className="flex flex-wrap gap-2 sm:mr-auto">
           <MiniStatCard
             label="اسپرد فعال"
@@ -982,7 +964,7 @@ export function HedgedBullCallSpread({
       )}
 
       <div className="strategy-table-panel mt-4">
-        <StrategyFilterSummary label={allSymbols ? 'فیلترهای فعال همه نمادها' : `فیلترهای فعال ${selectedUnderlying}`} count={filtered.length} onClearAll={() => setColumnFilters({})} filters={Object.entries(columnFilters).flatMap(([id, value]) => value ? [{
+        <StrategyFilterSummary label={allSymbols ? 'فیلترهای فعال همه نمادها' : `فیلترهای فعال ${selectedUnderlying}`} count={filtered.length} onClearAll={() => setColumnFilters({})} filters={Object.entries(columnFilters).flatMap(([id, value]) => value && isSortableColumn(id) ? [{
               id, label: orderedColumns.find((column) => column.id === id)?.label ?? id, value,
               clear: () => setColumnFilters((current) => ({ ...current, [id]: undefined })),
             }] : [])} />

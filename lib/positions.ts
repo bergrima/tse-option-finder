@@ -1,6 +1,6 @@
 import type { OptionRow, UnderlyingOrderBook } from '../domain/market';
 import fees from '../backend/financial_service/fees.json';
-import { normalizeSymbol } from './format';
+import { normalizePersian, normalizeSymbol } from './format';
 
 export const POSITION_STRATEGIES = {
   'covered-call': 'Covered Call',
@@ -84,6 +84,7 @@ type PutRollover = { date: string; oldPut: PositionLeg; newPut: PositionLeg; sal
 export type OptionPosition = {
   id: string;
   name: string;
+  portfolioName?: string;
   strategy: PositionStrategy;
   underlying: string;
   underlyingInsCode: string;
@@ -319,6 +320,7 @@ export function positionLegForEditing(position: OptionPosition, leg: PositionLeg
 
 export function validatePosition(position: OptionPosition, requireCollateral = false): string[] {
   const errors: string[] = [];
+  if (position.portfolioName !== undefined && (typeof position.portfolioName !== 'string' || position.portfolioName.trim().length > 100)) errors.push('نام سبد باید متن و حداکثر ۱۰۰ نویسه باشد.');
   if (!position.name.trim() || !position.underlying.trim()) errors.push('عنوان موقعیت و دارایی پایه الزامی‌اند.');
   if (!Object.hasOwn(positionStrategyLabels, position.strategy)) errors.push('استراتژی معتبر نیست.');
   if (position.strategy === 'hedged-bull-call-spread') {
@@ -467,6 +469,10 @@ export function positionCapitalBasis(position: OptionPosition, entry?: number) {
 
 export type PositionHistoryRow = ClosedPosition & { exitDate: string; initialAmount: number | null };
 
+export function positionPortfolioName(position: Pick<OptionPosition, 'portfolioName'>) {
+  return normalizePersian(position.portfolioName ?? '').trim().replace(/\s+/g, ' ');
+}
+
 export function summarizePositionHistory(
   history: ClosedPosition[],
   from: string,
@@ -478,7 +484,8 @@ export function summarizePositionHistory(
     .filter(({ exitDate }) => (!from || exitDate >= from) && (!to || exitDate <= to))
     .map((row) => ({ ...row, initialAmount: positionCapitalBasis(row.position, row.result.entry) }))
     .filter(matches)
-    .sort((a, b) => b.exitDate.localeCompare(a.exitDate));
+    .reverse()
+    .sort((a, b) => a.exitDate.localeCompare(b.exitDate));
   const profit = rows.reduce((sum, { result }) => sum + result.profit, 0);
   const initialAmount = rows.reduce((sum, row) => sum + (row.initialAmount ?? 0), 0);
 

@@ -4,7 +4,6 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { BriefcaseBusiness, History, LogOut, Pencil, Plus, Save, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { useTableColumnFilters, type FilterableColumn } from '@/components/strategy-table-ui';
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- The SVG payoff plot needs a keyboard and pointer hit area. */
 import type { OptionRow, UnderlyingOrderBook } from '@/domain/market';
 import { effectiveYtm, formatSignedPercent, formatYtm, normalizeSymbol, percentDistance } from '@/lib/format';
@@ -15,8 +14,8 @@ import {
   fixedIncomeAccrualDays, fixedIncomeNetReturn, fixedIncomeOpportunityCost, hedgedOpportunityAtExpiry,
   expiryOutcome, expiryRisk, restoreOptionPosition, positionCapitalBasis, positionDate, positionStrategyLabel, tehranToday,
   calculatePositionExit, hasPositionFeeProfile, positionExerciseCosts, positionLegEntry, positionLegForEditing, realizedYtmPercent, removeManualPositionExtras, rollProtectivePut, roundPositionFee, units, validatePosition,
-  matchesCollateral, summarizePositionHistory, validateCollateralAssignments,
-  type ClosedPosition, type NewPositionStrategy, type OptionPosition, type PositionAssetKind, type PositionCollateral, type PositionExit, type PositionHistoryRow, type PositionLeg,
+  matchesCollateral, positionPortfolioName, summarizePositionHistory, validateCollateralAssignments,
+  type ClosedPosition, type NewPositionStrategy, type OptionPosition, type PositionAssetKind, type PositionCollateral, type PositionExit, type PositionLeg,
 } from '@/lib/positions';
 
 const fmt = (value: number | null) => value === null || Number.isNaN(value) ? '—' : !Number.isFinite(value) ? 'نامحدود' : new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 }).format(value);
@@ -176,7 +175,7 @@ function CollateralSummary({ position, leg, openPositions }: { position: OptionP
   return <small>{POSITION_COLLATERAL_LABELS[collateral.kind]}{purchase && ` · ${purchase.ticker} · ${fmt(units(leg))} سهم معادل`}{purchase && collateral.kind === 'option' && ` · اعمال ${fmt(purchase.strike)}`}{collateral.positionId && source && ` · ${source.name}`}</small>;
 }
 
-function PositionEditor({ initial, rows, openPositions, onSave, onCancel }: { initial: OptionPosition; rows: OptionRow[]; openPositions: OptionPosition[]; onSave: (position: OptionPosition) => void; onCancel: () => void }) {
+function PositionEditor({ initial, rows, openPositions, portfolioNames, onSave, onCancel }: { initial: OptionPosition; rows: OptionRow[]; openPositions: OptionPosition[]; portfolioNames: string[]; onSave: (position: OptionPosition) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState<OptionPosition>(() => ({ ...initial, legs: initial.legs.map((item) => {
     const quote = rows.find((row) => normalize(row.ticker) === normalize(item.ticker) && row.type === item.kind);
     return { ...positionLegForEditing(initial, item), market: item.market ?? quote?.market ?? 'بورس', manualMark: null };
@@ -231,7 +230,7 @@ function PositionEditor({ initial, rows, openPositions, onSave, onCancel }: { in
   }
   return <form className="position-editor" onSubmit={(event) => {
     event.preventDefault();
-    const next = { ...draft, name: draft.name.trim(), underlying: draft.underlying.trim(), legs: draft.legs.map((item) => ({ ...item, ticker: item.ticker.trim() })) };
+    const next = { ...draft, name: draft.name.trim(), portfolioName: positionPortfolioName(draft), underlying: draft.underlying.trim(), legs: draft.legs.map((item) => ({ ...item, ticker: item.ticker.trim() })) };
     if (next.fixedIncome) {
       const fundSymbol = fundSymbolInput.trim();
       next.fixedIncome = {
@@ -257,6 +256,11 @@ function PositionEditor({ initial, rows, openPositions, onSave, onCancel }: { in
     <div className="position-section-heading"><div><h2>{initial.name ? 'ویرایش موقعیت' : 'ثبت موقعیت جدید'}</h2><p>مبالغ به ریال</p></div><Button type="button" variant="ghost" size="icon" aria-label="بستن فرم" onClick={onCancel}><X /></Button></div>
     <div className="position-form-grid">
       <label className="position-field" htmlFor={`${formId}-name`}>عنوان موقعیت<Input id={`${formId}-name`} required value={draft.name} onChange={(event) => patch({ name: event.target.value })} /></label>
+      <label className="position-field" htmlFor={`${formId}-portfolio`}>نام سبد
+        <Input id={`${formId}-portfolio`} list={`${formId}-portfolios`} maxLength={100} value={draft.portfolioName ?? ''}
+          placeholder="اختیاری؛ نام جدید یا یکی از سبدهای قبلی" onChange={(event) => patch({ portfolioName: event.target.value })} />
+        <datalist id={`${formId}-portfolios`}>{portfolioNames.map(name => <option key={name} value={name}>{name}</option>)}</datalist>
+      </label>
       <label className="position-field">استراتژی<select value={draft.strategy} onChange={(event) => {
         const strategy = event.target.value as NewPositionStrategy;
         if (!Object.hasOwn(POSITION_STRATEGIES, strategy)) return;
@@ -586,24 +590,38 @@ function PositionExitEditor({ position, insCode, onSave, onCancel }: {
   );
 }
 
-const historyColumns = {
-  position: { label: 'موقعیت', kind: 'text', read: ({ position }) => `${position.name} ${position.underlying}` },
-  strategy: { label: 'استراتژی', kind: 'text', read: ({ position }) => positionStrategyLabel(position.strategy) },
-  entryDate: { label: 'تاریخ ورود', kind: 'date', read: ({ position }) => jalali(position.openedOn) },
-  exitDate: { label: 'تاریخ خروج', kind: 'date', read: ({ exitDate }) => jalali(exitDate) },
-  method: { label: 'روش', kind: 'text', read: ({ exit }) => exit.method === 'offset' ? 'آفست' : 'سررسید و تسویه' },
-  initialAmount: { label: 'مبلغ اولیه (ریال)', kind: 'number', read: ({ initialAmount }) => initialAmount },
-  profit: { label: 'سود/زیان (ریال)', kind: 'number', read: ({ result }) => result.profit },
-  returnPercent: { label: 'بازده دوره', kind: 'number', read: ({ result }) => result.returnPercent },
-  ytm: { label: 'YTM مؤثر سالانه', kind: 'number', read: ({ result }) => result.ytmPercent },
-} satisfies Record<string, FilterableColumn<PositionHistoryRow>>;
+function HistoryPortfolioEditor({ position, portfolioNames, onSave }: {
+  position: OptionPosition;
+  portfolioNames: string[];
+  onSave: (position: OptionPosition, portfolioName: string) => Promise<boolean>;
+}) {
+  const [name, setName] = useState(positionPortfolioName(position));
+  const [saving, setSaving] = useState(false);
+  const listId = useId();
+  return <form className="my-3 flex flex-wrap items-end gap-2" onSubmit={async event => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try { await onSave(position, name); } finally { setSaving(false); }
+  }}>
+    <label className="position-field" htmlFor={`${listId}-name`}>نام سبد این سابقه
+      <Input id={`${listId}-name`} list={listId} maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="خالی = بدون سبد" />
+    </label>
+    <datalist id={listId}>{portfolioNames.map(value => <option key={value} value={value}>{value}</option>)}</datalist>
+    <Button size="sm" type="submit" disabled={saving}>{saving ? 'در حال ذخیره…' : 'ذخیره نام سبد'}</Button>
+  </form>;
+}
 
-function PositionHistory({ history, openPositions }: { history: ClosedPosition[]; openPositions: OptionPosition[] }) {
+const historyColumns = ['موقعیت', 'نام سبد', 'استراتژی', 'تاریخ ورود', 'تاریخ خروج', 'روش', 'مبلغ اولیه (ریال)', 'سود/زیان (ریال)', 'بازده دوره', 'YTM مؤثر سالانه'];
+
+function PositionHistory({ history, openPositions, onPortfolioChange }: { history: ClosedPosition[]; openPositions: OptionPosition[]; onPortfolioChange: (position: OptionPosition, portfolioName: string) => Promise<boolean> }) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [selectedPortfolio, setSelectedPortfolio] = useState('');
   const invalidRange = Boolean(from && to && from > to);
-  const filters = useTableColumnFilters(historyColumns);
-  const summary = summarizePositionHistory(history, from, to, filters.matches);
+  const portfolioNames = [...new Set(history.map(({ position }) => positionPortfolioName(position)))].sort((a, b) => a.localeCompare(b, 'fa'));
+  const summary = summarizePositionHistory(history, from, to, ({ position }) =>
+    !selectedPortfolio || JSON.stringify(positionPortfolioName(position)) === selectedPortfolio);
 
   if (!history.length) return <div className="positions-empty"><History className="size-10" /><h2>هنوز خروجی ثبت نشده است</h2></div>;
   const knownPositions = [...openPositions, ...history.map(({ position }) => position)];
@@ -611,6 +629,13 @@ function PositionHistory({ history, openPositions }: { history: ClosedPosition[]
     <section className="position-detail" aria-label="تاریخچه معاملات">
       <div className="position-section-heading"><h2>تاریخچه معاملات</h2></div>
       <div className="mb-4 flex flex-wrap items-start gap-4">
+        <label className="position-field">نام سبد
+          <select value={selectedPortfolio} onChange={event => setSelectedPortfolio(event.target.value)}>
+            <option value="">همه سبدها</option>
+            {portfolioNames.map(name => <option key={JSON.stringify(name)} value={JSON.stringify(name)}>{name || 'بدون سبد'}</option>)}
+            {selectedPortfolio && !portfolioNames.some(name => JSON.stringify(name) === selectedPortfolio) && <option value={selectedPortfolio}>سبد انتخاب‌شده (بدون سابقه)</option>}
+          </select>
+        </label>
         <label className="position-field">از تاریخ خروج (میلادی)
           <Input type="date" dir="ltr" value={from} max={to || undefined} aria-invalid={invalidRange} onChange={(event) => setFrom(event.target.value)} />
           {from && <small>{jalali(from)}</small>}
@@ -619,21 +644,22 @@ function PositionHistory({ history, openPositions }: { history: ClosedPosition[]
           <Input type="date" dir="ltr" value={to} min={from || undefined} aria-invalid={invalidRange} onChange={(event) => setTo(event.target.value)} />
           {to && <small>{jalali(to)}</small>}
         </label>
-        {(from || to) && <Button className="mt-6" variant="outline" onClick={() => { setFrom(''); setTo(''); }}>پاک‌کردن بازه</Button>}
+        {(from || to || selectedPortfolio) && <Button className="mt-6" variant="outline" onClick={() => { setFrom(''); setTo(''); setSelectedPortfolio(''); }}>پاک‌کردن فیلترها</Button>}
       </div>
       <div className="position-table-wrap">
         <table className="position-table">
           <thead><tr>
-            {Object.entries(historyColumns).map(([id, { label }]) => <th key={id} scope="col"><div>{label}</div>{filters.input(id)}</th>)}
+            {historyColumns.map(label => <th key={label} scope="col">{label}</th>)}
             <th scope="col">جزئیات</th>
           </tr></thead>
           <tbody>
-            {summary.rows.length === 0 && <tr><td colSpan={10}>
+            {summary.rows.length === 0 && <tr><td colSpan={11}>
               <span role="status">{invalidRange ? 'تاریخ پایان باید برابر یا بعد از تاریخ شروع باشد.' : 'معامله‌ای مطابق فیلترها پیدا نشد.'}</span>
             </td></tr>}
             {summary.rows.map(({ position, exit, result, initialAmount }) => (
               <tr key={position.id}>
                 <td><b>{position.name}</b><small>{position.underlying}</small></td>
+                <td>{positionPortfolioName(position) || 'بدون سبد'}</td>
                 <td>{positionStrategyLabel(position.strategy)}</td>
                 <td>{jalali(position.openedOn)}</td><td>{jalali(exit.date)}</td>
                 <td>{exit.method === 'offset' ? 'آفست' : 'سررسید و تسویه'}</td>
@@ -644,6 +670,8 @@ function PositionHistory({ history, openPositions }: { history: ClosedPosition[]
                 <td>
                   <details>
                     <summary className="cursor-pointer">جزئیات خروج</summary>
+                    <HistoryPortfolioEditor key={`${position.id}:${position.portfolioName ?? ''}`} position={position}
+                      portfolioNames={portfolioNames.filter(Boolean)} onSave={onPortfolioChange} />
                     <p className="mt-2">مبلغ اولیه {fmt(initialAmount)} ریال · دورهٔ نگهداری {fmt(result.holdingDays)} روز · بازده {result.returnPercent === null ? 'تعریف‌نشده' : formatSignedPercent(result.returnPercent)} · YTM {result.ytmPercent === null ? 'تعریف‌نشده' : formatYtm(result.ytmPercent)}</p>
                     <p>جریان نقدی خالص ورود {fmt(result.entry)} ریال</p>
                     <ul>{position.legs.map((leg) => <li key={leg.id}>{leg.ticker} · {leg.side === 'buy' ? 'خرید' : 'فروش'} · {fmt(leg.quantity)} {leg.kind === 'stock' ? 'واحد' : 'قرارداد'} · مبلغ خالص ورود {fmt(positionLegEntry(position, leg).netAmount)} ریال<CollateralSummary position={position} leg={leg} openPositions={knownPositions} /></li>)}</ul>
@@ -672,7 +700,7 @@ function PositionHistory({ history, openPositions }: { history: ClosedPosition[]
           </tbody>
           {!invalidRange && <tfoot className="bg-slate-50 font-semibold dark:bg-slate-800">
             <tr>
-              <th scope="row" colSpan={5}>مجموع</th>
+              <th scope="row" colSpan={6}>مجموع</th>
               <td><bdi>{fmt(summary.initialAmount)}</bdi></td>
               <td className={tone(summary.profit)}><bdi>{fmt(summary.profit)}</bdi></td>
               <td className={tone(summary.returnPercent)}>{summary.returnPercent === null ? '—' : formatSignedPercent(summary.returnPercent)}</td>
@@ -914,7 +942,7 @@ function PositionDetail({ position, rows, openPositions, book, fundBook, fundBoo
   const checkEntryBasis = (position.strategy === 'bull-call-spread' || position.strategy === 'hedged-bull-call-spread') && entryCashflow(position) > 0
     && position.legs.some((item) => item.side === 'sell' && item.entryMode === 'inclusive' && item.entryBasis !== 'total');
   return <article className="position-detail">
-    <div className="position-section-heading"><div><div className="flex gap-2 flex-wrap items-center"><h2>{position.name}</h2><span className={`position-badge ${days <= 0 ? 'position-badge-amber' : ''}`}>{days < 0 ? 'سررسید گذشته' : days === 0 ? 'سررسید امروز' : `${fmt(days)} روز تا سررسید`}</span></div><p>{positionStrategyLabel(position.strategy)} · {position.underlying} · ورود {jalali(position.openedOn)} · سررسید {jalali(position.expiry)}</p></div><div className="flex gap-1 flex-wrap">{position.strategy === 'protective-put' && days >= 0 && <Button size="sm" variant="outline" onClick={onRollover}>رول‌اور پوت</Button>}<Button size="sm" onClick={onExit}><LogOut />خروج / سررسید</Button><Button variant="outline" size="sm" onClick={onEdit}><Pencil />ویرایش</Button><Button variant="ghost" size="icon" aria-label={`حذف ${position.name}`} onClick={onDelete}><Trash2 /></Button></div></div>
+    <div className="position-section-heading"><div><div className="flex gap-2 flex-wrap items-center"><h2>{position.name}</h2><span className={`position-badge ${days <= 0 ? 'position-badge-amber' : ''}`}>{days < 0 ? 'سررسید گذشته' : days === 0 ? 'سررسید امروز' : `${fmt(days)} روز تا سررسید`}</span></div><p>سبد: {positionPortfolioName(position) || 'بدون سبد'} · {positionStrategyLabel(position.strategy)} · {position.underlying} · ورود {jalali(position.openedOn)} · سررسید {jalali(position.expiry)}</p></div><div className="flex gap-1 flex-wrap">{position.strategy === 'protective-put' && days >= 0 && <Button size="sm" variant="outline" onClick={onRollover}>رول‌اور پوت</Button>}<Button size="sm" onClick={onExit}><LogOut />خروج / سررسید</Button><Button variant="outline" size="sm" onClick={onEdit}><Pencil />ویرایش</Button><Button variant="ghost" size="icon" aria-label={`حذف ${position.name}`} onClick={onDelete}><Trash2 /></Button></div></div>
     {position.rollovers?.length ? <div className="position-notice mb-4"><strong>سوابق رول‌اور پوت</strong>{position.rollovers.map((roll, index) => <p key={`${roll.date}-${index}`}>{jalali(roll.date)} · {roll.oldPut.ticker} ← {roll.newPut.ticker} · سود/زیان محقق‌شده: <span className={tone(roll.realizedProfit)}>{fmt(roll.realizedProfit)} ریال</span></p>)}</div> : null}
     {checkEntryBasis && <p className="position-notice">ورود خالص بستانکار است. مبنای مبلغ کال فروش را بررسی کن: مبلغ «هر واحد» در اندازه و تعداد قرارداد ضرب می‌شود.</p>}
     <div className="position-metrics">
@@ -1025,6 +1053,7 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
   const [{ positions, history }, setLedger] = useState<PositionLedger>(emptyLedger);
   const [loaded, setLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState('');
+  const [selectedActivePortfolio, setSelectedActivePortfolio] = useState('');
   const [editing, setEditing] = useState<{ position: OptionPosition; isNew: boolean } | null>(null);
   const [exiting, setExiting] = useState<OptionPosition | null>(null);
   const [rolling, setRolling] = useState<OptionPosition | null>(null);
@@ -1052,9 +1081,11 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
     const timer = window.setInterval(() => setNow(Date.now()), 5000);
     return () => { window.removeEventListener('storage', onStorage); window.clearInterval(timer); };
   }, []);
-  const sortedPositions = useMemo(() => [...positions].sort((a, b) =>
+  const activePortfolioNames = [...new Set(positions.map(positionPortfolioName))].sort((a, b) => a.localeCompare(b, 'fa'));
+  const sortedPositions = useMemo(() => positions.filter(position =>
+    !selectedActivePortfolio || JSON.stringify(positionPortfolioName(position)) === selectedActivePortfolio).sort((a, b) =>
     positionDate(a.expiry).localeCompare(positionDate(b.expiry)) || a.name.localeCompare(b.name, 'fa')),
-  [positions]);
+  [positions, selectedActivePortfolio]);
   const portfolioSummary = useMemo(() => {
     const values = sortedPositions.map((position) => {
       const code = position.underlyingInsCode || rows.find((row) => normalize(row.underlying) === normalize(position.underlying))?.underlyingInsCode || '';
@@ -1155,8 +1186,23 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
       };
     })) return;
     setSelectedId(position.id);
+    if (selectedActivePortfolio) setSelectedActivePortfolio(JSON.stringify(positionPortfolioName(position)));
     setEditing(null);
     setMessage('موقعیت ذخیره شد.');
+  }
+
+  async function saveHistoryPortfolio(position: OptionPosition, portfolioName: string) {
+    const name = positionPortfolioName({ portfolioName });
+    if (name.length > 100) { setError('نام سبد باید حداکثر ۱۰۰ نویسه باشد.'); return false; }
+    const saved = await persist(current => {
+      const record = current.history.find(item => item.position.id === position.id);
+      if (!record) throw new Error('این سابقه در تاریخچه پیدا نشد.');
+      if (positionPortfolioName(record.position) !== positionPortfolioName(position)) throw new Error('نام سبد این سابقه تغییر کرده است؛ جزئیات را دوباره باز کن.');
+      return { ...current, history: current.history.map(item => item.position.id === position.id
+        ? { ...item, position: { ...item.position, portfolioName: name } } : item) };
+    });
+    if (saved) setMessage('نام سبد در تاریخچه ذخیره شد.');
+    return saved;
   }
 
   async function closePosition(position: OptionPosition, exit: PositionExit) {
@@ -1193,27 +1239,41 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
     setMessage('موقعیت حذف شد.');
   }
 
+  function newPositionInSelectedPortfolio() {
+    return { ...newPosition(), portfolioName: activePortfolioNames.find(name => JSON.stringify(name) === selectedActivePortfolio) ?? '' };
+  }
+
   return <section className="positions-page mx-auto max-w-[1680px] px-4 py-6 sm:px-6" aria-label="موقعیت‌های من">
-    <div className="positions-hero"><div className="flex items-center gap-4"><div className="positions-icon"><BriefcaseBusiness /></div><h1>موقعیت‌های من</h1></div><div className="positions-hero-stats"><div><strong>{fmt(positions.length)}</strong><span>موقعیت ثبت‌شده</span></div><div><strong>{sortedPositions.length ? `${fmt(Math.max(0, daysUntilExpiry(sortedPositions[0], now)))} روز` : '—'}</strong><span>نزدیک‌ترین سررسید</span></div><div><strong className={portfolioSummary.profit !== null ? tone(portfolioSummary.profit) : ''}>{fmt(portfolioSummary.profit)}</strong><span>سود/زیان برآوردی · {fmt(portfolioSummary.profitCount)} از {fmt(positions.length)}</span></div><div><strong>{fmt(portfolioSummary.value)}</strong><span>ارزش برآوردی · {fmt(portfolioSummary.pricedCount)} از {fmt(positions.length)} · ریال</span></div></div></div>
+    <div className="positions-hero"><div className="flex items-center gap-4"><div className="positions-icon"><BriefcaseBusiness /></div><h1>موقعیت‌های من</h1></div><div className="positions-hero-stats"><div><strong>{fmt(sortedPositions.length)}</strong><span>موقعیت ثبت‌شده</span></div><div><strong>{sortedPositions.length ? `${fmt(Math.max(0, daysUntilExpiry(sortedPositions[0], now)))} روز` : '—'}</strong><span>نزدیک‌ترین سررسید</span></div><div><strong className={portfolioSummary.profit !== null ? tone(portfolioSummary.profit) : ''}>{fmt(portfolioSummary.profit)}</strong><span>سود/زیان برآوردی · {fmt(portfolioSummary.profitCount)} از {fmt(sortedPositions.length)}</span></div><div><strong>{fmt(portfolioSummary.value)}</strong><span>ارزش برآوردی · {fmt(portfolioSummary.pricedCount)} از {fmt(sortedPositions.length)} · ریال</span></div></div></div>
     <div className="positions-toolbar">
       <div className="flex flex-wrap gap-2">
-        <Button disabled={!loaded || Boolean(editing || exiting || rolling)} onClick={() => { setShowHistory(false); setEditing({ position: newPosition(), isNew: true }); setMessage(''); }}><Plus />ثبت موقعیت</Button>
+        <Button disabled={!loaded || Boolean(editing || exiting || rolling)} onClick={() => { setShowHistory(false); setEditing({ position: newPositionInSelectedPortfolio(), isNew: true }); setMessage(''); }}><Plus />ثبت موقعیت</Button>
         <Button variant={showHistory ? 'outline' : 'ghost'} aria-pressed={!showHistory} disabled={Boolean(editing || exiting)} onClick={() => setShowHistory(false)}>موقعیت‌های فعال</Button>
         <Button variant={showHistory ? 'secondary' : 'outline'} aria-pressed={showHistory} disabled={Boolean(editing || exiting)} onClick={() => setShowHistory(true)}><History />تاریخچه معاملات</Button>
+        {!showHistory && !editing && !exiting && !rolling && <>
+          <label className="position-field">نام سبد موقعیت‌های فعال
+            <select value={selectedActivePortfolio} onChange={event => { setSelectedActivePortfolio(event.target.value); setSelectedId(''); }}>
+              <option value="">همه سبدها</option>
+              {activePortfolioNames.map(name => <option key={JSON.stringify(name)} value={JSON.stringify(name)}>{name || 'بدون سبد'}</option>)}
+              {selectedActivePortfolio && !activePortfolioNames.some(name => JSON.stringify(name) === selectedActivePortfolio) && <option value={selectedActivePortfolio}>سبد انتخاب‌شده (بدون موقعیت فعال)</option>}
+            </select>
+          </label>
+          {selectedActivePortfolio && <Button variant="ghost" onClick={() => setSelectedActivePortfolio('')}>نمایش همه سبدها</Button>}
+        </>}
       </div>
     </div>
     {error && <p className="position-notice position-notice-error" role="alert">{error}</p>}
     {message && <output className="position-success block">{message}</output>}
     {!loaded ? <p className="p-10 text-center">در حال خواندن موقعیت‌ها…</p>
-      : editing ? <PositionEditor key={editing.position.id} initial={editing.position} rows={rows} openPositions={positions} onSave={save} onCancel={() => setEditing(null)} />
+      : editing ? <PositionEditor key={editing.position.id} initial={editing.position} rows={rows} openPositions={positions} portfolioNames={[...new Set([...positions, ...history.map(item => item.position)].map(positionPortfolioName).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fa'))} onSave={save} onCancel={() => setEditing(null)} />
       : exiting ? <PositionExitEditor key={exiting.id} position={exiting} insCode={exiting.underlyingInsCode || rows.find((row) => normalize(row.underlying) === normalize(exiting.underlying))?.underlyingInsCode || ''} onSave={(exit) => closePosition(exiting, exit)} onCancel={() => setExiting(null)} />
       : rolling ? <ProtectivePutRolloverEditor key={rolling.id} position={rolling} rows={rows} onSave={saveRollover} onCancel={() => setRolling(null)} />
-      : showHistory ? <PositionHistory history={history} openPositions={positions} />
-      : !selected ? <div className="positions-empty"><BriefcaseBusiness className="size-12" /><h2>موقعیت فعالی وجود ندارد</h2><Button onClick={() => setEditing({ position: newPosition(), isNew: true })}><Plus />ثبت موقعیت</Button></div>
+      : showHistory ? <PositionHistory history={history} openPositions={positions} onPortfolioChange={saveHistoryPortfolio} />
+      : !selected ? <div className="positions-empty"><BriefcaseBusiness className="size-12" /><h2>{selectedActivePortfolio ? 'در این سبد موقعیت فعالی وجود ندارد' : 'موقعیت فعالی وجود ندارد'}</h2><Button onClick={() => setEditing({ position: newPositionInSelectedPortfolio(), isNew: true })}><Plus />ثبت موقعیت</Button></div>
       : (
         <div className="positions-layout">
           <aside className="position-list" aria-label="فهرست موقعیت‌ها">
-            {sortedPositions.map((position) => <button type="button" key={position.id} aria-pressed={selected.id === position.id} onClick={() => setSelectedId(position.id)} className={selected.id === position.id ? 'position-list-active' : ''}><strong>{position.name}</strong><span>{positionStrategyLabel(position.strategy)} · {position.underlying}</span><small>سررسید {jalali(position.expiry)}</small></button>)}
+            {sortedPositions.map((position) => <button type="button" key={position.id} aria-pressed={selected.id === position.id} onClick={() => setSelectedId(position.id)} className={selected.id === position.id ? 'position-list-active' : ''}><strong>{position.name}</strong><span>{positionStrategyLabel(position.strategy)} · {position.underlying}</span><small>سبد: {positionPortfolioName(position) || 'بدون سبد'} · سررسید {jalali(position.expiry)}</small></button>)}
           </aside>
           <PositionDetail
             key={selected.id}
