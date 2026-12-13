@@ -52,8 +52,8 @@
       if (!match) continue;
       let root = heading.parentElement;
       while (root && root !== document.body) {
-        const buy = exactButton(root, 'ارسال خرید');
-        const sell = exactButton(root, 'ارسال فروش');
+        const buy = exactButton(root, 'ارسال خرید') ?? exactButton(root, 'ارسال خرید و بستن');
+        const sell = exactButton(root, 'ارسال فروش') ?? exactButton(root, 'ارسال فروش و بستن');
         if (Boolean(buy) !== Boolean(sell)) {
           const price = findInput(root, 'قیمت (ریال)');
           const quantity = findInput(root, 'تعداد');
@@ -138,6 +138,15 @@
     void advance();
   }
 
+  const collateralFor = (current) => current.collateral ?? (current.collateralTicker
+    ? { kind: 'option', ticker: current.collateralTicker, quantity: current.quantity } : null);
+  function collateralDescription(current) {
+    const selected = collateralFor(current);
+    if (!selected) return '';
+    return selected.kind === 'cash' ? 'وجه نقد'
+      : `${selected.kind === 'stock' ? 'سهم پایه' : 'موقعیت خرید'} ${selected.ticker}`;
+  }
+
   function receive(next) {
     if (!next || next.expiresAt <= Date.now() || next.id === draft?.id || next.id === completed) return;
     draft = next;
@@ -148,8 +157,8 @@
     shadow.getElementById('price').textContent = String(next.price);
     shadow.getElementById('quantity').textContent = String(next.quantity);
     const collateral = shadow.getElementById('collateral');
-    collateral.hidden = !next.collateralTicker;
-    collateral.textContent = next.collateralTicker ? `تضمین: موقعیت خرید ${next.collateralTicker}` : '';
+    collateral.hidden = !collateralFor(next);
+    collateral.textContent = collateralFor(next) ? `تضمین: ${collateralDescription(next)}` : '';
     start();
   }
 
@@ -167,7 +176,7 @@
       if (!verified || numberValue(verified.price) !== current.price || numberValue(verified.quantity) !== current.quantity) {
         throw new Error('value mismatch');
       }
-      if (current.side === 'sell' && current.collateralTicker) {
+      if (current.side === 'sell' && collateralFor(current)) {
         await selectCollateral(verified, current);
         if (draft?.id !== current.id) return;
         const covered = matchingForm(current);
@@ -178,16 +187,16 @@
       completed = current.id;
       stop();
       status.textContent = current.side === 'sell'
-        ? current.collateralTicker
-          ? `قیمت و تعداد وارد شد و موقعیت خرید ${current.collateralTicker} برای تضمین انتخاب شد. مشخصات را بررسی کن.`
+        ? collateralFor(current)
+          ? `قیمت و تعداد وارد شد و تضمین ${collateralDescription(current)} انتخاب شد. مشخصات را بررسی کن.`
           : 'قیمت و تعداد وارد شد. روش تضمین و مشخصات سفارش را بررسی کن و خودت ارسال فروش را بزن.'
         : 'قیمت و تعداد وارد شد. مشخصات را بررسی کن و خودت ارسال خرید را بزن.';
       await chrome.runtime.sendMessage({ type: 'rivas-consume', id: current.id });
     } catch {
       if (draft?.id === current.id) {
         stop();
-        status.textContent = current.collateralTicker
-          ? `آماده‌سازی کامل سفارش با تضمین ${current.collateralTicker} تأیید نشد. موجودی آزاد و روش تضمین را بررسی کن؛ سفارش را با وجه نقد ارسال نکن.`
+        status.textContent = collateralFor(current)
+          ? `آماده‌سازی سفارش با تضمین ${collateralDescription(current)} تأیید نشد. موجودی آزاد و روش تضمین را بررسی کن؛ تضمین دیگری خودکار جایگزین نمی‌شود.`
           : 'پرکردن فرم تأیید نشد. فیلدها را بررسی کن یا تلاش دوباره را بزن.';
       }
     } finally {
@@ -274,7 +283,11 @@
   }
 
   async function selectCollateral(form, current) {
-    status.textContent = `در حال انتخاب موقعیت خرید ${current.collateralTicker} به‌عنوان تضمین…`;
+    const collateral = collateralFor(current);
+    if (!collateral) throw new Error('missing collateral');
+    if (collateral.kind !== 'option') return selectCollateralMethod(form, current, collateral);
+    const ticker = collateral.ticker;
+    status.textContent = `در حال انتخاب موقعیت خرید ${ticker} به‌عنوان تضمین…`;
     let dialog = collateralDialog();
     if (!dialog) {
       const control = collateralControl(form);
@@ -285,13 +298,14 @@
 
     // The dropdown in Rivas lists positions by the exact ticker and shows a
     // contract count instead of the خرید badge once a position is selected.
-    let position = positionRow(dialog, current.collateralTicker);
+    let position = positionRow(dialog, ticker);
     if (!position) {
-      const sections = exactText(dialog.root, 'موقعیت');
+      const sectionButtons = buttons(dialog.root).filter(button => /^موقعیت(?:\d+موقعیت)?$/.test(text(button)));
+      const sections = sectionButtons.length ? sectionButtons : exactText(dialog.root, 'موقعیت');
       if (sections.length === 1 && clickable(sections[0])) sections[0].click();
       position = await waitForCollateral(current, () => {
         const activeDialog = collateralDialog();
-        return activeDialog && positionRow(activeDialog, current.collateralTicker);
+        return activeDialog && positionRow(activeDialog, ticker);
       });
     }
     if (position.quantity === null) {
@@ -302,8 +316,8 @@
     const selected = await waitForCollateral(current, () => {
       const activeDialog = collateralDialog();
       if (!activeDialog) return null;
-      const activePosition = positionRow(activeDialog, current.collateralTicker);
-      if (activePosition?.quantity !== current.quantity) return null;
+      const activePosition = positionRow(activeDialog, ticker);
+      if (activePosition?.quantity !== collateral.quantity) return null;
       const checked = Array.from(activeDialog.root.querySelectorAll('input[type="radio"],[role="radio"]'))
         .filter((radio) => radio.checked || radio.getAttribute('aria-checked') === 'true');
       if (checked.some((radio) => !activePosition.row.contains(radio))) return null;
@@ -316,6 +330,68 @@
       const latest = matchingForm(current);
       const control = latest && collateralControl(latest);
       return control && control.summary.includes('موقعیت') && !control.summary.includes('وجهنقد') && latest;
+    });
+  }
+
+  function methodRow(dialog, kind) {
+    const label = kind === 'stock' ? 'سهم پایه' : 'وجه نقد';
+    const rows = new Map();
+    for (const element of exactText(dialog.root, label)) {
+      let root = element;
+      while (root && root !== dialog.root) {
+        const radios = Array.from(root.querySelectorAll('input[type="radio"],[role="radio"]'));
+        if (radios.length === 1 && text(root).startsWith(normalize(label))) {
+          rows.set(radios[0], { row: root, radio: radios[0] });
+          break;
+        }
+        root = root.parentElement;
+      }
+    }
+    return rows.size === 1 ? [...rows.values()][0] : null;
+  }
+
+  function stockQuantity(summary) {
+    const match = /سهمپایه([\d,٬]+)/.exec(summary);
+    return match ? Number(match[1].replace(/[,٬]/g, '')) : null;
+  }
+
+  async function selectCollateralMethod(form, current, collateral) {
+    const label = collateral.kind === 'stock' ? 'سهم پایه' : 'وجه نقد';
+    status.textContent = `در حال انتخاب تضمین ${label}…`;
+    let dialog = collateralDialog();
+    if (!dialog) {
+      const control = collateralControl(form);
+      if (!control || !clickable(control.button)) throw new Error('collateral control unavailable');
+      control.button.click();
+      dialog = await waitForCollateral(current, collateralDialog);
+    }
+    const method = methodRow(dialog, collateral.kind);
+    if (!method || method.radio.disabled || method.radio.getAttribute('aria-disabled') === 'true') throw new Error('collateral method unavailable');
+    if (collateral.kind === 'stock' && stockQuantity(text(method.row)) !== collateral.quantity) throw new Error('stock quantity mismatch');
+    method.row.scrollIntoView({ block: 'nearest' });
+    const target = clickable(method.radio) ? method.radio : method.row;
+    if (!clickable(target)) throw new Error('collateral method blocked');
+    target.click();
+    const selected = await waitForCollateral(current, () => {
+      const activeDialog = collateralDialog();
+      const activeMethod = activeDialog && methodRow(activeDialog, collateral.kind);
+      if (!activeMethod || !(activeMethod.radio.checked || activeMethod.radio.getAttribute('aria-checked') === 'true')) return null;
+      const checked = Array.from(activeDialog.root.querySelectorAll('input[type="radio"],[role="radio"]'))
+        .filter(radio => radio.checked || radio.getAttribute('aria-checked') === 'true');
+      if (checked.length !== 1 || checked[0] !== activeMethod.radio) return null;
+      if (collateral.kind === 'stock' && stockQuantity(text(activeMethod.row)) !== collateral.quantity) return null;
+      return activeDialog;
+    });
+    if (!clickable(selected.confirm)) throw new Error('collateral confirmation unavailable');
+    selected.confirm.click();
+    await waitForCollateral(current, () => {
+      if (collateralDialog()) return null;
+      const latest = matchingForm(current);
+      const control = latest && collateralControl(latest);
+      if (!control || !control.summary.includes(normalize(label))) return null;
+      if (collateral.kind === 'stock' && stockQuantity(control.summary) !== collateral.quantity) return null;
+      if (['وجهنقد', 'سهمپایه', 'موقعیت'].some(kind => kind !== normalize(label) && control.summary.includes(kind))) return null;
+      return latest;
     });
   }
 
@@ -397,9 +473,9 @@
   });
 
   chrome.runtime.onMessage.addListener((message, _sender, respond) => {
-    if (message.type !== 'rivas-draft') return false;
+    if (!['rivas-draft', 'rivas-strategy-draft'].includes(message.type)) return false;
     receive(message.draft);
-    respond({ accepted: true, draftId: message.draft?.id });
+    respond({ accepted: true, draftId: message.draft?.id, strategyCollateralSelection: true });
     return false;
   });
   void chrome.runtime.sendMessage({ type: 'rivas-pending' }).then((result) => receive(result?.draft));

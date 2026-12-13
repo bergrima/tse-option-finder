@@ -26,6 +26,7 @@ import {
   StrategyFilterSummary,
   StrategySortControls,
 } from '@/components/strategy-table-ui';
+import { useSymbolFilterState } from '@/hooks/use-symbol-filters';
 import { matchesColumnFilter, type ColumnFilter } from '@/lib/column-filter';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -285,7 +286,8 @@ export function HedgedBullCallSpread({
   const [expiry, setExpiry] = useState('');
   const [page, setPage] = useState(0);
   const [priorities, setPriorities] = useState<SortOrder[]>([]);
-  const [columnFilters, setColumnFilters] = useState<Partial<Record<SortKey, ColumnFilter>>>({});
+  const filterScope = allSymbols ? 'all-symbols' : selectedUnderlying;
+  const [columnFilters, setColumnFilters] = useSymbolFilterState<Partial<Record<SortKey, ColumnFilter>>>(filterScope, {});
   const sorting = priorities.length ? priorities : defaultSorting;
   const scrollRef = useRef<HTMLDivElement>(null);
   const capital = Number(capitalInput);
@@ -980,6 +982,10 @@ export function HedgedBullCallSpread({
       )}
 
       <div className="strategy-table-panel mt-4">
+        <StrategyFilterSummary label={allSymbols ? 'فیلترهای فعال همه نمادها' : `فیلترهای فعال ${selectedUnderlying}`} count={filtered.length} onClearAll={() => setColumnFilters({})} filters={Object.entries(columnFilters).flatMap(([id, value]) => value ? [{
+              id, label: orderedColumns.find((column) => column.id === id)?.label ?? id, value,
+              clear: () => setColumnFilters((current) => ({ ...current, [id]: undefined })),
+            }] : [])} />
         {error ? (
           <div className="p-4 text-sm text-rose-700" role="alert">
             {error}{' '}
@@ -1037,10 +1043,7 @@ export function HedgedBullCallSpread({
                 <ArrowLeft size={15} />
               </button>
             </div>
-            <StrategyFilterSummary count={filtered.length} filters={Object.entries(columnFilters).flatMap(([id, value]) => value ? [{
-              id, label: orderedColumns.find((column) => column.id === id)?.label ?? id, value,
-              clear: () => setColumnFilters((current) => ({ ...current, [id]: undefined })),
-            }] : [])} />
+
             <div
               className="table-scroll max-h-[66vh]"
               ref={scrollRef}
@@ -1053,7 +1056,7 @@ export function HedgedBullCallSpread({
                       const desc = sorting[sortIndex]?.desc;
                       return (
                         <TableHead
-                          key={id}
+                          key={`${filterScope}:${id}`}
                           data-column={id}
                           {...columnLayout.headerProps(id)}
                           className="h-11 px-2 text-center"

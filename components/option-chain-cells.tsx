@@ -1,7 +1,6 @@
-import type { ReactNode } from 'react';
+import type { HTMLAttributes } from 'react';
 import { Activity } from 'lucide-react';
-import type { OptionPair, OptionRow } from '@/domain/market';
-import type { FilterableColumn } from '@/components/strategy-table-ui';
+import type { OptionRow } from '@/domain/market';
 import { formatNumber, formatPercent, normalizePersian } from '@/lib/format';
 import { TableCell, TableHead } from '@/components/ui/table';
 
@@ -18,15 +17,16 @@ export function ChainChartCell({ option, className, onOpen }: { option?: OptionR
   );
 }
 
-export function ChainHead({ children }: { children: ReactNode }) {
+export function ChainHead({ children, className = '', ...props }: HTMLAttributes<HTMLTableCellElement>) {
   return (
-    <TableHead className="h-9 bg-slate-50/95 px-2 text-center text-[10px] font-bold text-slate-500">
+    <TableHead {...props} className={`h-9 bg-slate-50/95 px-2 text-center text-[10px] font-bold text-slate-500 ${className}`}>
       {children}
     </TableHead>
   );
 }
 
-export const chainFilterLabels = {
+export const chainColumnLabels = {
+  chart: 'چارت',
   ticker: 'نماد',
   lastPrice: 'آخرین',
   bid: 'قیمت تقاضا',
@@ -37,26 +37,7 @@ export const chainFilterLabels = {
   openInterest: 'موقعیت باز',
 };
 
-export function chainFilterColumns(underlyingPrice: number) {
-  const columns: Record<string, FilterableColumn<OptionPair>> = {
-    strikePrice: { label: 'قیمت اعمال', kind: 'number', read: (pair) => pair.strikePrice },
-  };
-  for (const side of ['put', 'call'] as const) {
-    const sideLabel = side === 'put' ? 'پوت' : 'کال';
-    for (const [field, label] of Object.entries(chainFilterLabels)) {
-      columns[`${side}.${field}`] = {
-        label: `${label} ${sideLabel}`,
-        kind: field === 'ticker' ? 'text' : 'number',
-        read: (pair) => {
-          const option = pair[side];
-          if (field === 'bidRatio' || field === 'askRatio') return quoteRatio(option?.[field === 'bidRatio' ? 'bid' : 'ask'], underlyingPrice);
-          return option?.[field as keyof OptionRow];
-        },
-      };
-    }
-  }
-  return columns;
-}
+export const callChainColumnLabels = { ...chainColumnLabels, bidRatio: 'Bid / قیمت پایه' };
 
 export function OptionCell({ option, field, className = '' }: {
   option?: OptionRow;

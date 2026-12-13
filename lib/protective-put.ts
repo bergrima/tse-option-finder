@@ -1,6 +1,7 @@
 import { getMaturityKey, type OptionRow, type UnderlyingOrderBook } from '@/domain/market';
 import type { AssetKind } from '@/lib/financial-api';
 import fees from '@/backend/financial_service/fees.json';
+import type { RivasOrder } from './rivas-extension';
 
 export const PROTECTIVE_PUT_FEES = {
   optionBuyTse: fees.option_buy_tse,
@@ -121,6 +122,35 @@ export function analyzeProtectivePut(option: OptionRow, input: ProtectivePutInpu
     maxLossDistancePercent: input.spot > 0 ? (option.strikePrice - input.spot) / input.spot * 100 : Number.NaN,
     activeTrading: inactiveReasons.length === 0,
     inactiveReasons,
+  };
+}
+
+export function protectivePutOrderDrafts(result: ProtectivePutResult, assetVolume: number, ownsUnderlying: boolean,
+  book: UnderlyingOrderBook | null) {
+  const { option, contractsRequired } = result;
+  const reasons = [...result.inactiveReasons];
+  if (!result.activeTrading && reasons.length === 0) reasons.push('ورود به این ترکیب فعال نیست');
+  if (!Number.isSafeInteger(assetVolume) || assetVolume <= 0 || assetVolume % PROTECTIVE_PUT_CONTRACT_SIZE !== 0 ||
+    !Number.isSafeInteger(contractsRequired) || contractsRequired <= 0 ||
+    contractsRequired * PROTECTIVE_PUT_CONTRACT_SIZE !== assetVolume) reasons.push('حجم دارایی و تعداد قرارداد Put معتبر نیست');
+  if (option.type !== 'put' || option.daysToMaturity < 0 || !Number.isSafeInteger(option.ask) || option.ask <= 0 ||
+    !(option.askVolume >= contractsRequired)) reasons.push('قیمت، سررسید یا حجم عرضه Put برای سفارش معتبر نیست');
+  if (!book || book.insCode !== option.underlyingInsCode || book.tradingActive !== true) reasons.push('وضعیت معاملات دارایی پایه تأیید نشده است');
+  if (!ownsUnderlying && book) {
+    if (book.buyBlockedReason) reasons.push(book.buyBlockedReason);
+    if (book.buyQueue || !Number.isSafeInteger(book.ask) || book.ask <= 0 || !(book.askVolume >= assetVolume)) {
+      reasons.push('قیمت معتبر و حجم عرضه کافی برای خرید دارایی پایه لازم است');
+    }
+  }
+  const ready = reasons.length === 0;
+  return {
+    ready, reasons: [...new Set(reasons)],
+    legs: [
+      { key: 'stock', label: 'خرید دارایی پایه', owned: ownsUnderlying, disabled: !ready || ownsUnderlying,
+        order: { side: 'buy', ticker: option.underlying, price: book?.ask ?? 0, quantity: assetVolume } satisfies RivasOrder },
+      { key: 'put', label: 'خرید پوت', owned: false, disabled: !ready,
+        order: { side: 'buy', ticker: option.ticker, price: option.ask, quantity: contractsRequired } satisfies RivasOrder },
+    ],
   };
 }
 

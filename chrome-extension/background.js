@@ -14,7 +14,16 @@ function validateOrder(order) {
     Number.isSafeInteger(order.quantity) && order.quantity > 0 &&
     (order.collateralTicker === undefined || (order.side === 'sell' &&
       typeof order.collateralTicker === 'string' && order.collateralTicker.trim().length > 0 &&
-      order.collateralTicker.length <= 100 && order.collateralTicker.trim() !== order.ticker.trim()));
+      order.collateralTicker.length <= 100 && order.collateralTicker.trim() !== order.ticker.trim())) &&
+    (order.collateral === undefined || (order.side === 'sell' && order.collateralTicker === undefined && validateCollateral(order.collateral, order)));
+}
+
+function validateCollateral(collateral, order) {
+  if (!collateral || !['cash', 'stock', 'option'].includes(collateral.kind)) return false;
+  if (collateral.kind === 'cash') return collateral.ticker === undefined && collateral.quantity === undefined;
+  return typeof collateral.ticker === 'string' && collateral.ticker.trim().length > 0 && collateral.ticker.length <= 100 &&
+    collateral.ticker.trim() !== order.ticker.trim() && Number.isSafeInteger(collateral.quantity) && collateral.quantity > 0 &&
+    (collateral.kind !== 'option' || collateral.quantity === order.quantity);
 }
 
 async function queueOrder(order, sender) {
@@ -31,6 +40,8 @@ async function queueOrder(order, sender) {
     price: order.price,
     quantity: order.quantity,
     ...(order.collateralTicker ? { collateralTicker: order.collateralTicker.trim() } : {}),
+    ...(order.collateral ? { collateral: order.collateral.kind === 'cash' ? { kind: 'cash' }
+      : { kind: order.collateral.kind, ticker: order.collateral.ticker.trim(), quantity: order.collateral.quantity } } : {}),
     expiresAt: Date.now() + MAX_AGE_MS,
   };
   await chrome.storage.session.set({ [storageKey(tab.id)]: draft });
@@ -44,8 +55,9 @@ async function queueOrder(order, sender) {
   // stored draft itself when it finishes loading.
   if (existing) {
     try {
-      const delivery = await chrome.tabs.sendMessage(tab.id, { type: 'rivas-draft', draft });
-      if (delivery?.accepted === true && delivery.draftId === draft.id) return { ok: true };
+      const delivery = await chrome.tabs.sendMessage(tab.id, { type: order.collateral ? 'rivas-strategy-draft' : 'rivas-draft', draft });
+      if (delivery?.accepted === true && delivery.draftId === draft.id &&
+        (!order.collateral || delivery.strategyCollateralSelection === true)) return { ok: true };
     } catch { /* Missing or disconnected content script. */ }
     return { ok: false, error: 'rivas-refresh-required', draftQueued: true };
   }
@@ -71,7 +83,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 
   async function handle() {
     if (fromFinder && message.type === 'rivas-ping') {
-      return { ok: true, collateralSelection: true, tabReuse: true, deliveryAck: true };
+      return { ok: true, collateralSelection: true, strategyCollateralSelection: true, tabReuse: true, deliveryAck: true };
     }
     if (fromFinder && message.type === 'rivas-prepare') return queueOrder(message.order, sender);
     if (fromRivas && message.type === 'rivas-pending') return { ok: true, draft: await pending(sender.tab.id) };

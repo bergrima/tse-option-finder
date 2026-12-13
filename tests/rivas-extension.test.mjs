@@ -29,7 +29,7 @@ test('the local page bridge returns the extension version and connection capabil
   assert.equal(posted[0].deliveryAck, true);
 });
 
-function serviceWorker({ initialTabs, minimizedWindows = [], deliveryReply = { accepted: true } } = {}) {
+function serviceWorker({ initialTabs, minimizedWindows = [], deliveryReply = { accepted: true, strategyCollateralSelection: true } } = {}) {
   const session = new Map();
   const tabs = initialTabs ?? [{ id: 25, windowId: 2, url: 'https://rivas.irfarabi.com/', active: false }];
   const delivered = [];
@@ -78,6 +78,25 @@ function serviceWorker({ initialTabs, minimizedWindows = [], deliveryReply = { a
 const finder = { url: 'http://localhost:3000/', frameId: 0, tab: { id: 10, windowId: 2 } };
 const rivas = { url: 'https://rivas.irfarabi.com/', frameId: 0, tab: { id: 25, windowId: 2 } };
 const order = { ticker: 'ضهرم۱۰۰۰', side: 'buy', price: 500, quantity: 20 };
+
+test('Conversion legs keep separate quantities and never use the put as long-call collateral', async () => {
+  const worker = serviceWorker();
+  const legs = [
+    { ticker: 'اهرم', side: 'buy', price: 12000, quantity: 2000 },
+    { ticker: 'طهرم۱۰۰۰', side: 'buy', price: 400, quantity: 3 },
+    { ticker: 'ضهرم۱۰۰۰', side: 'sell', price: 500, quantity: 2 },
+  ];
+  for (const leg of legs) {
+    assert.equal((await worker.send({ type: 'rivas-prepare', order: leg }, finder)).ok, true);
+    const { draft } = await worker.send({ type: 'rivas-pending' }, rivas);
+    assert.equal(draft.ticker, leg.ticker);
+    assert.equal(draft.side, leg.side);
+    assert.equal(draft.price, leg.price);
+    assert.equal(draft.quantity, leg.quantity);
+    assert.equal(draft.collateralTicker, undefined);
+  }
+  assert.equal(worker.tabs.length, 1);
+});
 
 test('only requests from Option Finder can create valid drafts and reuse the Rivas tab', async () => {
   const worker = serviceWorker();
@@ -152,7 +171,7 @@ test('Bull Call Spread sell draft preserves the exact long call used as collater
   assert.equal((await worker.send({ type: 'rivas-prepare', order: { ...sell, collateralTicker: sell.ticker } }, finder)).ok, false);
 });
 
-function formPage({ ticker = order.ticker, side = 'buy', request = order, collateralQuantity = 20 } = {}) {
+function formPage({ ticker = order.ticker, side = 'buy', request = order, collateralQuantity = 20, stockQuantity = 20000, initialMethod = 'cash', ignoreMethodClick = false, confirmedSummary, submitSuffix = '' } = {}) {
   let nextPosition = 0;
   const geometry = new Map();
   class Element {
@@ -183,7 +202,8 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
         ...(selector.startsWith('h1') && child.kind === 'heading' ||
           selector.startsWith('button') && child.kind === 'button' ||
           selector.startsWith('span,div') ||
-          selector === 'input' && child instanceof Input ? [child] : []),
+          selector === 'input' && child instanceof Input ||
+          selector.startsWith('input[type=') && child.kind === 'radio' ? [child] : []),
         ...child.querySelectorAll(selector),
       ]);
     }
@@ -204,7 +224,7 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
   const form = new Element();
   const heading = new Element(`ارسال سفارش ( ${ticker} )`);
   heading.kind = 'heading';
-  const submit = new Element(side === 'buy' ? 'ارسال خرید' : 'ارسال فروش');
+  const submit = new Element((side === 'buy' ? 'ارسال خرید' : 'ارسال فروش') + submitSuffix);
   submit.kind = 'button';
   const price = new Input('قیمت (ریال)');
   const quantity = new Input('تعداد');
@@ -214,24 +234,44 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
   let position;
   let otherPosition;
   let collateralSummary;
-  if (request.collateralTicker) {
+  const methodRadios = {};
+  const spec = request.collateral ?? (request.collateralTicker ? { kind: 'option', ticker: request.collateralTicker } : null);
+  if (spec) {
     const control = new Element();
     const label = new Element('انتخاب روش تضمین:');
-    collateralSummary = new Element('وجه نقد');
+    collateralSummary = new Element(initialMethod === 'stock' ? `سهم پایه ${stockQuantity}` : initialMethod === 'option' ? 'موقعیت' : 'وجه نقد');
     const open = new Element('...');
     open.kind = 'button';
     for (const child of [label, collateralSummary, open]) control.appendChild(child);
     form.appendChild(control);
     const dialog = new Element();
     const dialogTitle = new Element('انتخاب روش تضمین');
-    const cash = new Element('وجه نقد');
+    let selectedMethod = initialMethod;
+    function method(kind, label, amount) {
+      const row = new Element();
+      row.appendChild(new Element(label));
+      row.appendChild(new Element(amount));
+      const radio = new Element();
+      radio.kind = 'radio';
+      radio.checked = initialMethod === kind;
+      methodRadios[kind] = radio;
+      row.appendChild(radio);
+      radio.onClick = row.onClick = () => {
+        if (ignoreMethodClick) return;
+        selectedMethod = kind;
+        Object.entries(methodRadios).forEach(([key, item]) => { item.checked = key === kind; });
+      };
+      return row;
+    }
+    const cash = method('cash', 'وجه نقد', '24,310,000 ریال');
+    const stock = method('stock', 'سهم پایه', `${stockQuantity.toLocaleString('en-US')} سهم`);
     const positions = new Element('موقعیت');
     position = new Element();
-    const tickerLabel = new Element(request.collateralTicker);
+    const tickerLabel = new Element(spec.ticker ?? 'ضهرم1000');
     const badge = new Element('خرید');
     position.appendChild(tickerLabel);
     position.appendChild(badge);
-    position.onClick = () => { badge.textContent = String(collateralQuantity); };
+    position.onClick = () => { badge.textContent = String(collateralQuantity); selectedMethod = 'option'; Object.values(methodRadios).forEach(radio => { radio.checked = false; }); };
     otherPosition = new Element();
     otherPosition.appendChild(new Element('ضهرم9999'));
     otherPosition.appendChild(new Element('خرید'));
@@ -239,11 +279,11 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
     positions.appendChild(otherPosition);
     collateralConfirm = new Element('تایید');
     collateralConfirm.kind = 'button';
-    for (const child of [dialogTitle, cash, positions, collateralConfirm]) dialog.appendChild(child);
+    for (const child of [dialogTitle, cash, stock, positions, collateralConfirm]) dialog.appendChild(child);
     open.onClick = () => body.appendChild(dialog);
     collateralConfirm.onClick = () => {
       body.children = body.children.filter((child) => child !== dialog);
-      collateralSummary.textContent = 'موقعیت';
+      collateralSummary.textContent = confirmedSummary ?? (selectedMethod === 'stock' ? `سهم پایه ${stockQuantity.toLocaleString('en-US')}` : selectedMethod === 'cash' ? 'وجه نقد 24,310,000' : 'موقعیت');
     };
   }
   const overlay = new Map();
@@ -279,7 +319,7 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
       },
     } },
   });
-  return { price, quantity, submit, consumed, position, otherPosition, collateralConfirm, collateralSummary, overlay, rivasListener };
+  return { price, quantity, submit, consumed, methodRadios, position, otherPosition, collateralConfirm, collateralSummary, overlay, rivasListener };
 }
 
 test('the Rivas content script acknowledges an incoming draft', () => {
@@ -330,4 +370,83 @@ test('insufficient position quantity is never confirmed as completed collateral'
   assert.equal(page.collateralConfirm.clickCount, 0);
   assert.equal(page.submit.clickCount, 0);
   assert.deepEqual(page.consumed, []);
+});
+
+test('Conversion drafts preserve explicit stock, option and cash collateral and reject invalid combinations', async () => {
+  const worker = serviceWorker();
+  assert.equal((await worker.send({ type: 'rivas-ping' }, finder)).strategyCollateralSelection, true);
+  const sell = { ...order, side: 'sell' };
+  for (const collateral of [
+    { kind: 'stock', ticker: 'اهرم', quantity: 20000 },
+    { kind: 'option', ticker: 'ضهرم900', quantity: 20 },
+    { kind: 'cash' },
+  ]) {
+    assert.equal((await worker.send({ type: 'rivas-prepare', order: { ...sell, collateral } }, finder)).ok, true);
+    const { draft } = await worker.send({ type: 'rivas-pending' }, rivas);
+    assert.equal(JSON.stringify(draft.collateral), JSON.stringify(collateral));
+    assert.equal(draft.collateralTicker, undefined);
+  }
+  for (const invalid of [
+    { ...sell, collateral: { kind: 'unknown' } },
+    { ...order, collateral: { kind: 'cash' } },
+    { ...sell, collateral: { kind: 'cash', ticker: 'اهرم' } },
+    { ...sell, collateral: { kind: 'stock', ticker: '', quantity: 20000 } },
+    { ...sell, collateral: { kind: 'stock', ticker: 'اهرم', quantity: 0 } },
+    { ...sell, collateral: { kind: 'option', ticker: 'ضهرم900', quantity: 19 } },
+    { ...sell, collateral: { kind: 'option', ticker: sell.ticker, quantity: 20 } },
+    { ...sell, collateral: { kind: 'cash' }, collateralTicker: 'ضهرم900' },
+  ]) assert.equal((await worker.send({ type: 'rivas-prepare', order: invalid }, finder)).ok, false);
+});
+
+test('an old Rivas script cannot silently ignore the selected Conversion collateral', async () => {
+  const worker = serviceWorker({ deliveryReply: { accepted: true } });
+  const sell = { ...order, side: 'sell', collateral: { kind: 'cash' } };
+  const result = await worker.send({ type: 'rivas-prepare', order: sell }, finder);
+  assert.equal(worker.delivered[0].message.type, 'rivas-strategy-draft');
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'rivas-refresh-required');
+});
+
+test('Conversion selects stock with the exact covered share quantity and verifies the confirmed method', async () => {
+  const request = { ...order, side: 'sell', collateral: { kind: 'stock', ticker: 'اهرم', quantity: 20000 } };
+  const page = formPage({ side: 'sell', request, submitSuffix: ' و بستن' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.methodRadios.stock.checked, true);
+  assert.equal(page.methodRadios.cash.checked, false);
+  assert.equal(page.collateralConfirm.clickCount, 1);
+  assert.equal(page.collateralSummary.textContent, 'سهم پایه 20,000');
+  assert.equal(page.submit.clickCount, 0);
+  assert.deepEqual(page.consumed, ['fixture']);
+});
+
+test('Conversion explicitly selects cash even when the previous form uses stock', async () => {
+  const request = { ...order, side: 'sell', collateral: { kind: 'cash' } };
+  const page = formPage({ side: 'sell', request, initialMethod: 'stock' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.methodRadios.cash.checked, true);
+  assert.equal(page.collateralConfirm.clickCount, 1);
+  assert.equal(page.submit.clickCount, 0);
+  assert.deepEqual(page.consumed, ['fixture']);
+});
+
+test('explicit option collateral selects the named long call rather than any available position', async () => {
+  const request = { ...order, side: 'sell', collateral: { kind: 'option', ticker: 'ضهرم900', quantity: 20 } };
+  const page = formPage({ side: 'sell', request });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.position.clickCount, 1);
+  assert.equal(page.otherPosition.clickCount, 0);
+  assert.equal(page.collateralConfirm.clickCount, 1);
+  assert.equal(page.submit.clickCount, 0);
+  assert.deepEqual(page.consumed, ['fixture']);
+});
+
+test('wrong stock quantity, unchanged radio, or incorrect confirmed method never completes the draft', async () => {
+  const request = { ...order, side: 'sell', collateral: { kind: 'stock', ticker: 'اهرم', quantity: 20000 } };
+  for (const change of [{ stockQuantity: 10000 }, { ignoreMethodClick: true }, { confirmedSummary: 'وجه نقد 24,310,000' }]) {
+    const page = formPage({ side: 'sell', request, ...change });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(page.consumed, []);
+    assert.equal(page.submit.clickCount, 0);
+    if (!change.confirmedSummary) assert.equal(page.collateralConfirm.clickCount, 0);
+  }
 });

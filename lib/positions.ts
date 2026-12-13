@@ -8,15 +8,13 @@ export const POSITION_STRATEGIES = {
   'bull-call-spread': 'Bull Call Spread',
   'protective-put': 'Protective Put',
   'hedged-bull-call-spread': 'Hedged Bull Call Spread',
+  'long-call': 'Long Call',
+  'long-put': 'Long Put',
   'short-call': 'Short Call',
   'short-put': 'Short Put',
   custom: 'Custom Strategy',
 } as const;
-const positionStrategyLabels = {
-  ...POSITION_STRATEGIES,
-  'long-call': 'Long Call',
-  'long-put': 'Long Put',
-} as const;
+const positionStrategyLabels = POSITION_STRATEGIES;
 export type NewPositionStrategy = keyof typeof POSITION_STRATEGIES;
 export type PositionStrategy = keyof typeof positionStrategyLabels;
 export const positionStrategyLabel = (strategy: PositionStrategy) => positionStrategyLabels[strategy];

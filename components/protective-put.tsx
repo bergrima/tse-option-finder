@@ -5,11 +5,14 @@ import { Activity, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { columnFilteringFeature, createColumnHelper, createFilteredRowModel, createSortedRowModel, rowSortingFeature, tableFeatures, useTable } from '@tanstack/react-table';
 import type { OptionRow, UnderlyingOrderBook } from '@/domain/market';
 import { formatJalaliMaturity } from '@/lib/strike-reach';
-import { analyzeProtectivePut, assetBuyFee, nearestProtectivePuts, PROTECTIVE_PUT_CONTRACT_SIZE, type ProtectivePutResult } from '@/lib/protective-put';
+import { analyzeProtectivePut, assetBuyFee, nearestProtectivePuts, protectivePutOrderDrafts, PROTECTIVE_PUT_CONTRACT_SIZE, type ProtectivePutResult } from '@/lib/protective-put';
 import { StrategyPayoffChart, type StrategyChartConfig } from '@/components/strategy-payoff-chart';
+import { ProtectivePutOrderPanel } from '@/components/protective-put-order-panel';
+import { ProtectivePutAlarm } from '@/components/protective-put-alarm';
 import { StrategyFilterSummary, StrategySortControls, TradingStatusBadge } from '@/components/strategy-table-ui';
 import { columnFilterKind, filterColumnRow, type ColumnFilter } from '@/lib/column-filter';
 import { useColumnLayout } from '@/hooks/use-column-layout';
+import { useSymbolColumnFilters } from '@/hooks/use-symbol-filters';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
@@ -20,7 +23,7 @@ const money = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 });
 const percent = new Intl.NumberFormat('fa-IR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const protectivePutFeatures = tableFeatures({ rowSortingFeature, columnFilteringFeature, sortedRowModel: createSortedRowModel(), filteredRowModel: createFilteredRowModel() });
-type ProtectivePutTableRow = ProtectivePutResult & { showChart: () => void };
+type ProtectivePutTableRow = ProtectivePutResult & { showChart: () => void; showOrders: () => void };
 const protectivePutColumn = createColumnHelper<typeof protectivePutFeatures, ProtectivePutTableRow>();
 const protectivePutColumns = protectivePutColumn.columns([
   protectivePutColumn.accessor('showChart', {
@@ -31,7 +34,7 @@ const protectivePutColumns = protectivePutColumn.columns([
     id: 'daysToMaturity', header: 'سررسید',
     sortFn: (a, b) => a.original.option.daysToMaturity - b.original.option.daysToMaturity,
   }),
-  protectivePutColumn.accessor((row) => row.option.ticker, { id: 'ticker', header: 'نام Put', cell: (context) => <strong>{context.getValue()}</strong> }),
+  protectivePutColumn.accessor((row) => row.option.ticker, { id: 'ticker', header: 'نام Put', cell: (context) => <button type="button" className="font-bold hover:underline" onClick={context.row.original.showOrders}>{context.getValue()}</button> }),
   protectivePutColumn.accessor((row) => row.option.strikePrice, { id: 'strikePrice', header: 'قیمت اعمال', cell: (context) => money.format(context.getValue()) }),
   protectivePutColumn.accessor('premiumPerShare', { header: 'پریمیوم با کارمزد', cell: (context) => <strong className="text-rose-700">{money.format(context.getValue())}</strong> }),
   protectivePutColumn.accessor('premiumToSpotPercent', { header: 'هزینه بیمه / قیمت سهم', cell: (context) => <strong className="text-rose-700" dir="ltr">{percent.format(context.getValue())}٪</strong> }),
@@ -63,6 +66,9 @@ export function ProtectivePut({
   activeBook,
   loading,
   onlyActive,
+  sourceHealthy,
+  optionsFetchedAt,
+  onAlarmActiveChange,
 }: {
   rows: OptionRow[];
   selectedUnderlying: string;
@@ -72,11 +78,19 @@ export function ProtectivePut({
   activeBook: UnderlyingOrderBook | null;
   loading: boolean;
   onlyActive: boolean;
+  sourceHealthy: boolean;
+  optionsFetchedAt: string;
+  onAlarmActiveChange: (active: boolean) => void;
 }) {
   const [ownsUnderlying, setOwnsUnderlying] = useState(true);
   const [ownedCostBasis, setOwnedCostBasis] = useState('');
   const [assetVolume, setAssetVolume] = useState('');
   const [chartId, setChartId] = useState<string | null>(null);
+  const [orderId, setOrderId] = useState<string | null>(null);
+  const selectOrder = (id: string) => {
+    setOrderId(id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   const selectedRows = useMemo(
     () => rows.filter((row) => row.underlying === selectedUnderlying),
     [rows, selectedUnderlying],
@@ -94,14 +108,17 @@ export function ProtectivePut({
     assetKind,
     underlyingBook: activeBook,
   }));
-  const tableData = results.map((item) => ({ ...item, showChart: () => setChartId(item.id) }))
+  const tableData = results.map((item) => ({ ...item, showChart: () => setChartId(item.id), showOrders: () => selectOrder(item.id) }))
     .filter((item) => !onlyActive || item.activeTrading);
-  const table = useTable({ features: protectivePutFeatures, columns: protectivePutColumns, data: tableData, defaultColumn: { filterFn: filterColumnRow } });
+  const symbolFilters = useSymbolColumnFilters(selectedUnderlying);
+  const table = useTable({ ...symbolFilters, features: protectivePutFeatures, columns: protectivePutColumns, data: tableData, defaultColumn: { filterFn: filterColumnRow } });
   const columnLayout = useColumnLayout('option-finder:columns:protective-put', table.getAllLeafColumns().map((column) => column.id));
   const chartItem = chartId ? results.find((item) => item.id === chartId) : undefined;
-  const activeFilters = table.getAllLeafColumns().flatMap((column) => {
-    const value = column.getFilterValue() as ColumnFilter | undefined;
-    return value ? [{ id: column.id, label: String(column.columnDef.header ?? column.id), value, clear: () => column.setFilterValue(undefined) }] : [];
+  const orderItem = orderId ? results.find((item) => item.id === orderId) : undefined;
+  const activeFilters = symbolFilters.state.columnFilters.flatMap(({ id, value }) => {
+    const column = table.getAllLeafColumns().find(column => column.id === id);
+    return value ? [{ id, label: String(column?.columnDef.header ?? id), value: value as ColumnFilter,
+      clear: () => symbolFilters.onColumnFiltersChange(current => current.filter(filter => filter.id !== id)) }] : [];
   });
   const chartConfig: StrategyChartConfig | null = chartItem ? {
     kind: 'protective-put',
@@ -123,9 +140,16 @@ export function ProtectivePut({
       ? { tone: 'amber', text: 'دارایی پایه صف فروش است؛ احتمال گران‌بودن بیمه را در تصمیم خود لحاظ کنید.' }
       : null;
   const canAnalyze = volume > 0 && basis > 0;
+  const canArmAlarm = canAnalyze && Number.isSafeInteger(volume) && volume % PROTECTIVE_PUT_CONTRACT_SIZE === 0;
+  const alarmMatches = table.getRowModel().rows.map(row => row.original)
+    .filter(item => protectivePutOrderDrafts(item, volume, ownsUnderlying, activeBook).ready);
+  const alarmScope = JSON.stringify([selectedUnderlying, ownsUnderlying, ownsUnderlying ? numeric(ownedCostBasis) : null, volume, onlyActive,
+    activeFilters.map(filter => [filter.id, filter.value.expression]).sort((a, b) => a[0].localeCompare(b[0]))]);
 
   return (
     <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7" dir="rtl">
+      {orderItem && <ProtectivePutOrderPanel key={orderItem.id} result={orderItem} assetVolume={volume}
+        ownsUnderlying={ownsUnderlying} book={activeBook} onClose={() => setOrderId(null)} />}
       {chartConfig && <StrategyPayoffChart config={chartConfig} onClose={() => setChartId(null)} />}
       <Button variant="ghost" size="sm" onClick={onBack}>بازگشت به استراتژی‌ها <ArrowLeft className="size-3.5 rotate-180" /></Button>
       <header className="strategy-hero mt-3">
@@ -161,6 +185,16 @@ export function ProtectivePut({
       </div>
       {queueAlert && <div className={`mt-3 rounded-xl border px-4 py-3 text-sm ${queueAlert.tone === 'emerald' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>{queueAlert.text}</div>}
 
+      <div className="mt-3 rounded-xl border bg-card">
+        <StrategyFilterSummary label={`فیلترهای فعال ${selectedUnderlying}`} filters={activeFilters}
+          count={canAnalyze && !loading ? table.getRowModel().rows.length : 0}
+          onClearAll={() => symbolFilters.onColumnFiltersChange([])} />
+      </div>
+
+      <ProtectivePutAlarm matches={alarmMatches} scope={alarmScope} canArm={canArmAlarm}
+        sourceHealthy={sourceHealthy && !loading} optionsFetchedAt={optionsFetchedAt} bookFetchedAt={activeBook?.fetchedAt}
+        onActiveChange={onAlarmActiveChange} onSelect={selectOrder} />
+
       <div className="strategy-table-panel mt-4">
         {!canAnalyze ? (
           <div className="p-8 text-center text-sm text-muted-foreground">برای شروع بررسی زنجیره، بهای تمام‌شده و حجم دارایی را وارد کنید.</div>
@@ -174,7 +208,6 @@ export function ProtectivePut({
             <button type="button" aria-label="حرکت جدول به راست" onClick={() => document.getElementById('protective-put-table-scroll')?.scrollBy({ left: 350, behavior: 'smooth' })}><ArrowRight size={15} /></button>
             <button type="button" aria-label="حرکت جدول به چپ" onClick={() => document.getElementById('protective-put-table-scroll')?.scrollBy({ left: -350, behavior: 'smooth' })}><ArrowLeft size={15} /></button>
           </div>
-          <StrategyFilterSummary filters={activeFilters} count={table.getRowModel().rows.length} />
           <div id="protective-put-table-scroll" className="table-scroll max-h-[66vh]">
             <Table className="strategy-fit-table">
               <TableHeader className="strategy-table-head"><TableRow className="hover:bg-transparent">
@@ -185,7 +218,7 @@ export function ProtectivePut({
                   const currentFilter = header.column.getFilterValue() as ColumnFilter | undefined;
                   const filterKind = header.column.id === 'daysToMaturity' ? 'date'
                     : canSort ? columnFilterKind(table.getCoreRowModel().rows, header.column.id, currentFilter) : undefined;
-                  return <TableHead key={header.id} {...columnLayout.headerProps(header.column.id)} className="h-11 px-2 text-center">
+                  return <TableHead key={`${selectedUnderlying}:${header.id}`} {...columnLayout.headerProps(header.column.id)} className="h-11 px-2 text-center">
                     {canSort ? <StrategySortControls label={label} direction={direction} filterKind={filterKind}
                       onSort={() => header.column.toggleSorting(undefined, false)}
                       filterValue={currentFilter}
@@ -197,7 +230,10 @@ export function ProtectivePut({
               </TableRow></TableHeader>
               <TableBody>
                 {table.getRowModel().rows.length === 0 && <TableRow><TableCell colSpan={table.getAllLeafColumns().length} className="p-6 text-center">نتیجه‌ای مطابق فیلترها پیدا نشد.</TableCell></TableRow>}
-                {table.getRowModel().rows.map((row) => <TableRow key={row.id} className={row.original.activeTrading ? '' : 'inactive-strategy-row'}>
+                {table.getRowModel().rows.map((row) => <TableRow key={row.id} className={`cursor-pointer ${row.original.activeTrading ? '' : 'inactive-strategy-row'}`}
+                  tabIndex={0} aria-label={`آماده‌سازی سفارش ${row.original.option.ticker}`}
+                  onClick={(event) => { if (!(event.target as HTMLElement).closest('button, a')) row.original.showOrders(); }}
+                  onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) row.original.showOrders(); }}>
                 {columnLayout.sort(row.getAllCells()).map((cell) => <TableCell key={cell.id} className="h-12 border-x border-slate-100 px-2 text-center tabular-nums"><table.FlexRender cell={cell} /></TableCell>)}
               </TableRow>)}</TableBody>
             </Table>

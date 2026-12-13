@@ -13,6 +13,8 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { ArrowLeft, ArrowRight, Layers3, ShieldCheck, TrendingUp } from 'lucide-react';
 import { StrategyCollateralControls, useStrategyCollateral } from '@/components/strategy-collateral-filter';
 import { applyStrategyCollateral, holdingMatchesUnderlying } from '@/lib/strategy-collateral';
+import { ConversionOrderPanel } from '@/components/conversion-order-panel';
+import { sizeConversionByInvestment } from '@/lib/conversion-sizing';
 import { BullCallOrderPanel } from '@/components/bull-call-order-panel';
 import { sizeBullCallByMaxLoss } from '@/lib/bull-call-risk-sizing';
 import { normalizePersian } from '@/lib/format';
@@ -27,6 +29,7 @@ export type StrategyOpportunity = {
   spot: number;
   assetKind?: UnderlyingOrderBook['assetKind'];
   underlyingMarketAsk?: number;
+  underlyingAskVolume?: number;
   underlyingClosingPrice?: number;
   result: FinancialAnalysisItem;
 };
@@ -39,6 +42,7 @@ export type AllSymbolsResults = {
   setPage: (page: number) => void;
   showChart: (item: StrategyOpportunity) => void;
   selectBullCall: (id: string) => void;
+  selectConversion: (id: string) => void;
 };
 
 const EMPTY_ITEMS: StrategyOpportunity[] = [];
@@ -120,6 +124,7 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
   const [expiry, setExpiry] = useState('');
   const [page, setPage] = useState(0);
   const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(null);
+  const [selectedConversionId, setSelectedConversionId] = useState<string | null>(null);
   const [selectedSpreadId, setSelectedSpreadId] = useState<string | null>(null);
   const collateral = useStrategyCollateral(strategy, keepStock);
   const { filter: collateralFilter, holding: collateralHolding } = collateral;
@@ -205,6 +210,7 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
                   expiry: primary.maturityJalali || primary.maturity, days: primary.daysToMaturity,
                   primary, secondary, spot: quote.last || primary.underlyingLast, assetKind: quote.assetKind,
                   underlyingMarketAsk: quote.ask > 0 ? quote.ask : undefined,
+                  underlyingAskVolume: quote.askVolume,
                   underlyingClosingPrice: quote.closingPrice,
                   result });
               }
@@ -260,7 +266,28 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
     ? sizeBullCallByMaxLoss(selectedSpread.primary, selectedSpread.secondary, selectedBudget, selectedSpread.assetKind, selectedSpread.result.collateral)
     : null;
 
+  const selectedConversion = strategy === 'conversion' && selectedConversionId
+    ? items.find(({ primary, secondary }) => secondary && `${primary.id}-${secondary.id}` === selectedConversionId)
+    : undefined;
+  const conversionBudgetActive = Boolean(investmentBudget?.trim());
+  const selectedConversionOwnsStock = Boolean(selectedConversion && (hasExistingPosition || savedStock && holdingMatchesUnderlying(savedStock, selectedConversion.primary)));
+  const conversionSizing = selectedConversion?.secondary && selectedConversion.assetKind && selectedConversion.assetKind !== 'commodity-etf' && selectedConversion.result.activeTrading && conversionBudgetActive
+    ? sizeConversionByInvestment({ call: selectedConversion.primary, put: selectedConversion.secondary,
+      underlyingPrice: selectedConversion.result.underlyingReferencePrice ?? 0, assetKind: selectedConversion.assetKind,
+      executableVolume: selectedConversion.result.executableVolume, budget: Number(investmentBudget),
+      initialMarginPerContract: (selectedConversion.result.collateral?.capital ?? 0) / Math.max(1, selectedConversion.result.callContracts ?? 1),
+      underlyingCostBasis: selectedConversionOwnsStock ? savedStock?.unitCost ?? selectedConversion.result.underlyingReferencePrice ?? undefined : undefined,
+      callContracts: selectedConversion.result.callContracts ?? 1, putContracts: selectedConversion.result.putContracts ?? 1 }) : null;
+
   return <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7" dir="rtl">
+    {selectedConversion?.secondary && <ConversionOrderPanel key={selectedConversionId}
+      call={selectedConversion.primary} put={selectedConversion.secondary} active={selectedConversion.result.activeTrading}
+      callQuantity={conversionBudgetActive ? conversionSizing?.callQuantity ?? 0 : selectedConversion.result.callContracts ?? 1}
+      putQuantity={conversionBudgetActive ? conversionSizing?.putQuantity ?? 0 : selectedConversion.result.putContracts ?? 1}
+      underlyingAsk={selectedConversion.underlyingMarketAsk ?? 0} underlyingAskVolume={selectedConversion.underlyingAskVolume ?? 0}
+      ownsUnderlying={selectedConversionOwnsStock} executableVolume={selectedConversion.result.executableVolume}
+      collateralFilter={collateralFilter} collateralHolding={collateralHolding}
+      onClose={() => setSelectedConversionId(null)} />}
     {chartConfig && <StrategyPayoffChart config={chartConfig} onClose={() => setChartConfig(null)} />}
     {selectedSpread?.secondary && <BullCallOrderPanel key={selectedSpreadId}
       long={selectedSpread.primary} short={selectedSpread.secondary} active={selectedSpread.result.activeTrading}
@@ -348,6 +375,7 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
           page,
           setPage: changePage,
           showChart: (item) => setChartConfig(chartConfigFor(strategy, item)),
+          selectConversion: (id) => { setSelectedConversionId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); },
           selectBullCall: (id) => { setSelectedSpreadId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); },
         })}
       </div>

@@ -6,17 +6,25 @@ import type { Moneyness } from '@/domain/market';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { matchesColumnFilter, parseColumnFilter, type ColumnFilter, type ColumnFilterKind } from '@/lib/column-filter';
+import { useSymbolFilterState } from '@/hooks/use-symbol-filters';
 const number = new Intl.NumberFormat('fa-IR');
 
-export function StrategyFilterSummary({ filters, count }: {
+export function StrategyFilterSummary({ filters, count, label = 'فیلترهای فعال', onClearAll }: {
   filters: { id: string; label: string; value: ColumnFilter; clear: () => void }[];
   count: number;
+  label?: string;
+  onClearAll?: () => void;
 }) {
-  return <div className="strategy-filter-summary" aria-live="polite">
+  return <div className="strategy-filter-summary" aria-label={label} aria-live="polite">
+    <strong>{label}</strong>
     <span>{number.format(count)} نتیجه</span>
+    {filters.length === 0 && <span className="font-normal">فیلتر ستونی فعالی نیست.</span>}
     {filters.map((filter) => <button type="button" key={filter.id} onClick={filter.clear} aria-label={`حذف فیلتر ${filter.label}`}>
       {filter.label} <bdi>{filter.value.expression}</bdi> <X size={13} aria-hidden="true" />
     </button>)}
+    {filters.length > 0 && <button type="button" onClick={onClearAll ?? (() => filters.forEach(filter => filter.clear()))}>
+      حذف همه فیلترها <X size={13} aria-hidden="true" />
+    </button>}
   </div>;
 }
 
@@ -142,14 +150,18 @@ export type FilterableColumn<Row> = {
   read: (row: Row) => unknown;
 };
 
-export function useTableColumnFilters<Row>(columns: Record<string, FilterableColumn<Row>>) {
-  const [filters, setFilters] = useState<Record<string, ColumnFilter | undefined>>({});
+export function useTableColumnFilters<Row>(columns: Record<string, FilterableColumn<Row>>, symbol = '') {
+  const [filters, setFilters] = useSymbolFilterState<Record<string, ColumnFilter | undefined>>(symbol, {});
   const active = Object.entries(filters).flatMap(([id, filter]) => filter && columns[id] ? [{ column: columns[id], filter }] : []);
   return {
     matches: (row: Row) => active.every(({ column, filter }) => matchesColumnFilter(column.read(row), filter)),
+    activeFilters: Object.entries(filters).flatMap(([id, value]) => value ? [{
+      id, label: columns[id]?.label ?? id, value, clear: () => setFilters(current => ({ ...current, [id]: undefined })),
+    }] : []),
+    clearAll: () => setFilters({}),
     input: (id: string) => {
       const { label, kind } = columns[id];
-      return <ColumnFilterInput label={label} kind={kind} value={filters[id]} onFilter={(filter) => setFilters((current) => ({ ...current, [id]: filter }))} />;
+      return <ColumnFilterInput key={`${symbol}:${id}`} label={label} kind={kind} value={filters[id]} onFilter={(filter) => setFilters((current) => ({ ...current, [id]: filter }))} />;
     },
   };
 }

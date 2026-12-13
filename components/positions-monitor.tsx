@@ -52,6 +52,8 @@ function template(strategy: NewPositionStrategy): PositionLeg[] {
     case 'covered-call': return [leg('stock', 'buy'), leg('call', 'sell')];
     case 'conversion': return [leg('stock', 'buy'), leg('call', 'sell'), leg('put', 'buy')];
     case 'protective-put': return [leg('stock', 'buy'), leg('put', 'buy')];
+    case 'long-call': return [leg('call', 'buy')];
+    case 'long-put': return [leg('put', 'buy')];
     case 'short-call': return [leg('call', 'sell')];
     case 'short-put': return [leg('put', 'sell')];
     case 'custom': return [leg('call', 'buy')];

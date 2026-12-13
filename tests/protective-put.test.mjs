@@ -4,7 +4,7 @@ import { moduleUrl } from './module-loader.mjs';
 const protectivePutUrl = moduleUrl('../lib/protective-put.ts', (source) => source
   .replace("import { getMaturityKey, type OptionRow, type UnderlyingOrderBook } from '@/domain/market';", "const getMaturityKey = (row) => `${row.maturity}|${row.maturityJalali}|${row.daysToMaturity}`;")
   .replace("import type { AssetKind } from '@/lib/financial-api';", ''));
-const { analyzeProtectivePut, nearestProtectivePuts } = await import(
+const { analyzeProtectivePut, nearestProtectivePuts, protectivePutOrderDrafts } = await import(
   protectivePutUrl
 );
 
@@ -53,6 +53,34 @@ assert.ok(Math.abs(result.premiumToSpotPercent - 10.0103) < 1e-9);
 assert.ok(Math.abs(result.breakEven - 1103.815) < 1e-9);
 assert.ok(Math.abs(result.maxLoss - 318080) < 1e-6);
 assert.equal(result.activeTrading, true);
+
+const orderBook = { insCode: '123', tradingActive: true, ask: 1010, askVolume: 3000, last: 1000 };
+const purchase = protectivePutOrderDrafts(result, 2000, false, orderBook);
+assert.equal(purchase.ready, true);
+assert.deepEqual(purchase.legs.map(leg => leg.order), [
+  { side: 'buy', ticker: 'فولاد', price: 1010, quantity: 2000 },
+  { side: 'buy', ticker: result.option.ticker, price: 100, quantity: 2 },
+]);
+assert.ok(purchase.legs.every(leg => !leg.disabled));
+// Existing holdings require no new asset order, even when the asset has a buy queue.
+const ownedOrders = protectivePutOrderDrafts(result, 2000, true, { ...orderBook, ask: 0, askVolume: 0, buyQueue: true, buyBlockedReason: 'صف خرید' });
+assert.equal(ownedOrders.ready, true);
+assert.equal(ownedOrders.legs[0].disabled, true);
+assert.equal(ownedOrders.legs[1].disabled, false);
+assert.equal(ownedOrders.legs[1].order.quantity, 2);
+for (const book of [null, { ...orderBook, insCode: '456' }, { ...orderBook, tradingActive: false },
+  { ...orderBook, ask: 0 }, { ...orderBook, askVolume: 1999 }, { ...orderBook, buyQueue: true },
+  { ...orderBook, buyBlockedReason: 'دامنه مجاز موجود نیست' }]) {
+  const blocked = protectivePutOrderDrafts(result, 2000, false, book);
+  assert.equal(blocked.ready, false);
+  assert.ok(blocked.legs.every(leg => leg.disabled));
+}
+for (const volume of [0, -1000, 1500, NaN, 2000.5]) {
+  assert.equal(protectivePutOrderDrafts(result, volume, true, orderBook).ready, false);
+}
+for (const change of [{ ask: 0 }, { ask: 100.5 }, { askVolume: 1 }, { daysToMaturity: -1 }, { type: 'call' }]) {
+  assert.equal(protectivePutOrderDrafts({ ...result, option: { ...result.option, ...change } }, 2000, true, orderBook).ready, false);
+}
 
 const inconsistentFeedSize = analyzeProtectivePut(put(950, undefined, { contractSize: 1 }), {
   ownsUnderlying: true,

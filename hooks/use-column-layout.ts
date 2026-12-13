@@ -58,5 +58,9 @@ export function useColumnLayout(key: string, columnIds: string[]) {
       },
     };
   }
-  return { sort, headerProps };
+  function reset() {
+    setSavedOrder([]);
+    try { localStorage.removeItem(key); } catch { /* Storage is optional. */ }
+  }
+  return { sort, headerProps, reset };
 }

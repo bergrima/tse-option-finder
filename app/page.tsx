@@ -3,10 +3,11 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { AllStrategyOpportunities, type AllSymbolsResults, type StrategyOpportunity } from '@/components/all-strategy-opportunities';
 import { HedgedBullCallSpread } from '@/components/hedged-bull-call-spread';
+import { ConversionOrderPanel } from '@/components/conversion-order-panel';
 import { BullCallOrderPanel } from '@/components/bull-call-order-panel';
 import { ProtectivePut } from '@/components/protective-put';
-import { ChainChartCell, ChainHead, OptionCell, QuoteCell, QuoteRatioCell, chainFilterColumns, chainFilterLabels } from '@/components/option-chain-cells';
-import { MiniStatCard, MoneynessBadge, StrategyFilterInput, StrategyFilterSummary, StrategySortControls, StrategyToggle, TradingStatusBadge, useTableColumnFilters } from '@/components/strategy-table-ui';
+import { OptionChainTable } from '@/components/option-chain-table';
+import { MiniStatCard, MoneynessBadge, StrategyFilterInput, StrategyFilterSummary, StrategySortControls, StrategyToggle, TradingStatusBadge } from '@/components/strategy-table-ui';
 import { columnFilterKind, filterColumnRow, type ColumnFilter } from '@/lib/column-filter';
 import { StrategyCollateralControls, StrategyCollateralProvider, useStrategyCollateral } from '@/components/strategy-collateral-filter';
 import { applyStrategyCollateral, holdingMatchesUnderlying, type StrategyCollateralQuote } from '@/lib/strategy-collateral';
@@ -73,6 +74,7 @@ import {
 } from '@/lib/financial-api';
 import { useFinancialAnalysis } from '@/hooks/use-financial-analysis';
 import { useColumnLayout } from '@/hooks/use-column-layout';
+import { useSymbolColumnFilters } from '@/hooks/use-symbol-filters';
 import { sizeBullCallByMaxLoss } from '@/lib/bull-call-risk-sizing';
 import { sizeConversionByInvestment } from '@/lib/conversion-sizing';
 import { positionExerciseCosts, positionLegEntry, type PositionLeg } from '@/lib/positions';
@@ -230,6 +232,7 @@ type ConversionItem = CollateralColumns & {
   marked: boolean;
   toggleMarked: () => void;
   showChart: () => void;
+  showOrders: () => void;
 };
 
 const number = new Intl.NumberFormat('fa-IR');
@@ -716,17 +719,17 @@ const conversionColumns = conversionColumn.columns([
   conversionColumn.accessor('callTicker', {
     header: 'کال فروخته‌شده',
     cell: (context) => (
-      <strong className="text-amber-800">
+      <button type="button" className="font-bold text-amber-800 hover:underline" onClick={context.row.original.showOrders}>
         {normalizePersian(context.getValue())}
-      </strong>
+      </button>
     ),
   }),
   conversionColumn.accessor('putTicker', {
     header: 'پوت خریداری‌شده',
     cell: (context) => (
-      <strong className="text-violet-800">
+      <button type="button" className="font-bold text-violet-800 hover:underline" onClick={context.row.original.showOrders}>
         {normalizePersian(context.getValue())}
-      </strong>
+      </button>
     ),
   }),
   conversionColumn.accessor('strikePrice', {
@@ -929,6 +932,7 @@ export default function Home() {
   const [keepCoveredCallStock, setKeepCoveredCallStock] = useState(false);
   const [bullCallRiskBudget, setBullCallRiskBudget] = useState('');
   const [conversionInvestmentBudget, setConversionInvestmentBudget] = useState('');
+  const [protectivePutAlarmActive, setProtectivePutAlarmActive] = useState(false);
   const [view, setView] = useState<View>('chain');
   const [chainChartId, setChainChartId] = useState<string | null>(null);
   const [optionsHealthy, setOptionsHealthy] = useState(false);
@@ -1025,10 +1029,10 @@ export default function Home() {
     // oxlint-disable-next-line react/react-compiler
     void loadData(false, hasOptionsData.current);
     const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void loadData(false, true);
+      if (document.visibilityState === 'visible' || protectivePutAlarmActive) void loadData(false, true);
     }, LIVE_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(interval);
-  }, [loadData]);
+  }, [loadData, protectivePutAlarmActive]);
 
   const underlyings = useMemo(() => {
     const aggregate = new Map<
@@ -1086,10 +1090,10 @@ export default function Home() {
     // oxlint-disable-next-line react/react-compiler
     void loadUnderlyingQuote();
     const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void loadUnderlyingQuote();
+      if (document.visibilityState === 'visible' || protectivePutAlarmActive) void loadUnderlyingQuote();
     }, LIVE_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(interval);
-  }, [loadUnderlyingQuote, underlyingInsCode, view]);
+  }, [loadUnderlyingQuote, underlyingInsCode, view, protectivePutAlarmActive]);
 
   const maturities = useMemo(() => {
     return listMaturities(selectedRows);
@@ -1111,8 +1115,6 @@ export default function Home() {
   const latestFetchedAt = activeBook?.fetchedAt ?? updatedAt;
   const liveUnderlyingPrice =
     activeBook?.last ?? optionUnderlyingQuote?.underlyingLast ?? 0;
-  const chainFilters = useTableColumnFilters(chainFilterColumns(liveUnderlyingPrice));
-  const filteredPairs = pairs.filter(chainFilters.matches);
   const chartOption = activeRows.find((row) => row.id === chainChartId);
   const closestStrike = pairs.reduce<number | null>((closest, pair) => {
     if (!liveUnderlyingPrice) return null;
@@ -1326,139 +1328,7 @@ export default function Home() {
                 </h3>
               </div>
             ) : (
-              <div
-                id="chain-table-scroll"
-                className="table-scroll chain-table-scroll max-h-[76vh]"
-              >
-                <Table className="chain-table min-w-[2100px] text-sm" dir="ltr">
-                  <TableHeader className="chain-table-head">
-                    <TableRow className="chain-group-head hover:bg-transparent">
-                      <TableHead
-                        colSpan={9}
-                        className="h-11 border-b border-amber-200 bg-amber-50/95 text-center text-amber-800"
-                      >
-                        اختیار فروش{' '}
-                        <span className="font-normal opacity-60">PUT</span>
-                      </TableHead>
-                      <TableHead
-                        rowSpan={2}
-                        className="strike-head w-28 min-w-28 text-center"
-                      >
-                        <div>قیمت اعمال</div>
-                        {chainFilters.input('strikePrice')}
-                      </TableHead>
-                      <TableHead
-                        colSpan={9}
-                        className="h-11 border-b border-blue-200 bg-blue-50/95 text-center text-blue-800"
-                      >
-                        اختیار خرید{' '}
-                        <span className="font-normal opacity-60">CALL</span>
-                      </TableHead>
-                    </TableRow>
-                    <TableRow className="chain-columns hover:bg-transparent">
-                      <ChainHead>چارت</ChainHead>
-                      {Object.entries(chainFilterLabels).map(([field, label]) => (
-                        <ChainHead key={`put.${field}`}><div>{label}</div>{chainFilters.input(`put.${field}`)}</ChainHead>
-                      ))}
-                      {(['openInterest', 'volume', 'bid', 'bidRatio', 'ask', 'askRatio', 'lastPrice', 'ticker'] as const).map((field) => (
-                        <ChainHead key={`call.${field}`}><div>{chainFilterLabels[field]}</div>{chainFilters.input(`call.${field}`)}</ChainHead>
-                      ))}
-                      <ChainHead>چارت</ChainHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredPairs.length === 0 && <TableRow><TableCell colSpan={19} className="p-6 text-center">نتیجه‌ای مطابق فیلتر ستون‌ها پیدا نشد.</TableCell></TableRow>}
-                    {filteredPairs.map((pair) => {
-                      const isAtm = pair.strikePrice === closestStrike;
-                      const callItm = liveUnderlyingPrice > pair.strikePrice;
-                      const putItm = liveUnderlyingPrice < pair.strikePrice;
-                      return (
-                        <TableRow
-                          key={pair.strikePrice}
-                          className={`chain-row ${isAtm ? 'atm-row' : ''}`}
-                        >
-                          <ChainChartCell option={pair.put} className={putItm ? 'put-itm' : ''} onOpen={setChainChartId} />
-                          <OptionCell
-                            option={pair.put}
-                            field="ticker"
-                            className={`symbol-cell ${putItm ? 'put-itm' : ''}`}
-                          />
-                          <OptionCell
-                            option={pair.put}
-                            field="lastPrice"
-                            className={putItm ? 'put-itm' : ''}
-                          />
-                          <QuoteCell
-                            value={pair.put?.bid}
-                            volume={pair.put?.bidVolume}
-                            tone="bid"
-                            className={putItm ? 'put-itm' : ''}
-                          />
-                          <QuoteRatioCell value={pair.put?.bid} underlyingPrice={liveUnderlyingPrice} tone="bid" className={putItm ? 'put-itm' : ''} />
-                          <QuoteCell
-                            value={pair.put?.ask}
-                            volume={pair.put?.askVolume}
-                            tone="ask"
-                            className={putItm ? 'put-itm' : ''}
-                          />
-                          <QuoteRatioCell value={pair.put?.ask} underlyingPrice={liveUnderlyingPrice} tone="ask" className={putItm ? 'put-itm' : ''} />
-                          <OptionCell
-                            option={pair.put}
-                            field="volume"
-                            className={putItm ? 'put-itm' : ''}
-                          />
-                          <OptionCell
-                            option={pair.put}
-                            field="openInterest"
-                            className={putItm ? 'put-itm' : ''}
-                          />
-
-                          <TableCell className="strike-cell">
-                            {isAtm && <span className="atm-badge">ATM</span>}
-                            <span>{formatNumber(pair.strikePrice)}</span>
-                          </TableCell>
-
-                          <OptionCell
-                            option={pair.call}
-                            field="openInterest"
-                            className={callItm ? 'call-itm' : ''}
-                          />
-                          <OptionCell
-                            option={pair.call}
-                            field="volume"
-                            className={callItm ? 'call-itm' : ''}
-                          />
-                          <QuoteCell
-                            value={pair.call?.bid}
-                            volume={pair.call?.bidVolume}
-                            tone="bid"
-                            className={callItm ? 'call-itm' : ''}
-                          />
-                          <QuoteRatioCell value={pair.call?.bid} underlyingPrice={liveUnderlyingPrice} tone="bid" className={callItm ? 'call-itm' : ''} />
-                          <QuoteCell
-                            value={pair.call?.ask}
-                            volume={pair.call?.askVolume}
-                            tone="ask"
-                            className={callItm ? 'call-itm' : ''}
-                          />
-                          <QuoteRatioCell value={pair.call?.ask} underlyingPrice={liveUnderlyingPrice} tone="ask" className={callItm ? 'call-itm' : ''} />
-                          <OptionCell
-                            option={pair.call}
-                            field="lastPrice"
-                            className={callItm ? 'call-itm' : ''}
-                          />
-                          <OptionCell
-                            option={pair.call}
-                            field="ticker"
-                            className={`symbol-cell ${callItm ? 'call-itm' : ''}`}
-                          />
-                          <ChainChartCell option={pair.call} className={callItm ? 'call-itm' : ''} onOpen={setChainChartId} />
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
+              <OptionChainTable pairs={pairs} underlyingPrice={liveUnderlyingPrice} closestStrike={closestStrike} onOpenChart={setChainChartId} />
             )}
             {!error && !loading && pairs.length > 0 && (
               <div className="chain-bottom-controls">
@@ -1515,6 +1385,9 @@ export default function Home() {
           activeBook={activeBook}
           loading={loading}
           onlyActive={onlyActive}
+          sourceHealthy={optionsHealthy && !bookError}
+          optionsFetchedAt={updatedAt}
+          onAlarmActiveChange={setProtectivePutAlarmActive}
         />
       ) : view === 'hedged-bull-call-spread' ? (
         <MarkableHedgedBullCallSpread
@@ -1586,7 +1459,8 @@ function readStringArray(storageKey: string): string[] {
   }
 }
 
-function StrategyTableHeader<T extends RowData>({ table, layout, marked = false, onSort }: {
+function StrategyTableHeader<T extends RowData>({ table, layout, marked = false, onSort, filterScope = '' }: {
+  filterScope?: string;
   table: ReactTable<typeof coveredCallFeatures, T>;
   layout: ReturnType<typeof useColumnLayout>;
   marked?: boolean;
@@ -1605,7 +1479,7 @@ function StrategyTableHeader<T extends RowData>({ table, layout, marked = false,
             const filterKind = canSort ? columnFilterKind(table.getCoreRowModel().rows, column.id, currentFilter) : undefined;
             return (
               <TableHead
-                key={header.id}
+                key={`${filterScope}:${header.id}`}
                 data-column={column.id}
                 {...layout.headerProps(column.id)}
                 aria-sort={direction && column.getSortIndex() === 0
@@ -1638,11 +1512,12 @@ function StrategyTableHeader<T extends RowData>({ table, layout, marked = false,
 }
 
 function StrategyTableSummary<T extends RowData>({ table }: { table: ReactTable<typeof coveredCallFeatures, T> }) {
-  const filters = table.getAllLeafColumns().flatMap((column) => {
-    const value = column.getFilterValue() as ColumnFilter | undefined;
-    return value ? [{ id: column.id, label: String(column.columnDef.header ?? column.id), value, clear: () => column.setFilterValue(undefined) }] : [];
+  const filters = (table.atoms.columnFilters?.get() ?? []).flatMap(({ id, value }) => {
+    const column = table.getAllLeafColumns().find(column => column.id === id);
+    return value ? [{ id, label: String(column?.columnDef.header ?? id), value: value as ColumnFilter,
+      clear: () => table.setColumnFilters(current => current.filter(filter => filter.id !== id)) }] : [];
   });
-  return <StrategyFilterSummary filters={filters} count={table.getRowModel().rows.length} />;
+  return <StrategyFilterSummary filters={filters} count={table.getRowModel().rows.length} onClearAll={() => table.setColumnFilters([])} />;
 }
 
 const defaultAllSymbolsSorting: SortingState = [{ id: 'ytmPercent', desc: true }];
@@ -1716,7 +1591,7 @@ function AllSymbolsTable<T extends { id: string; activeTrading: boolean; marked:
   </>;
 }
 
-function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPosition, ownedUnderlyingCostBasis, page, setPage, showChart, selectBullCall, riskBudget, investmentBudget, keepStock }: AllSymbolsResults & { strategy: FinancialStrategy; riskBudget: string; investmentBudget: string; keepStock: boolean }) {
+function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPosition, ownedUnderlyingCostBasis, page, setPage, showChart, selectBullCall, selectConversion, riskBudget, investmentBudget, keepStock }: AllSymbolsResults & { strategy: FinancialStrategy; riskBudget: string; investmentBudget: string; keepStock: boolean }) {
   const { storageKey, layoutKey, strategyLabel } = {
     'covered-call': { storageKey: COVERED_CALL_MARKS_KEY, layoutKey: 'option-finder:columns:covered-call', strategyLabel: 'Covered Call' },
     'bull-call-spread': { storageKey: BULL_CALL_MARKS_KEY, layoutKey: 'option-finder:columns:bull-call', strategyLabel: 'Bull Call Spread' },
@@ -1809,7 +1684,7 @@ function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPo
         underlyingCostBasis: ownedUnderlyingCostBasis ?? (hasExistingPosition ? financialNumber(result.underlyingReferencePrice) : undefined),
         callContracts: result.callContracts ?? 1, putContracts: result.putContracts ?? 1 }) : null;
     return put ? [{
-      ...commonRow(item), callOption: call, putOption: put, callTicker: call.ticker, putTicker: put.ticker, strikePrice: call.strikePrice,
+      ...commonRow(item), showOrders: () => selectConversion(`${call.id}-${put.id}`), callOption: call, putOption: put, callTicker: call.ticker, putTicker: put.ticker, strikePrice: call.strikePrice,
       underlyingMarketAsk: item.underlyingMarketAsk,
       underlyingAsk: financialNumber(result.underlyingReferencePrice), callBid: call.bid, callBidVolume: call.bidVolume,
       putAsk: put.ask, putAskVolume: put.askVolume, netInvestment: financialNumber(result.totalNetInvestment ?? result.netInvestment),
@@ -1836,7 +1711,7 @@ function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPo
       budgetRemaining: sizing?.remainingBudget ?? null,
     }] : [];
   });
-  return <AllSymbolsTable {...pagination} columns={budgetActive ? [...allConversionColumns, ...conversionBudgetColumns] : allConversionColumns} tableClassName={budgetActive ? 'conversion-budget-table' : ''} data={data} />;
+  return <AllSymbolsTable {...pagination} columns={budgetActive ? [...allConversionColumns, ...conversionBudgetColumns] : allConversionColumns} tableClassName={budgetActive ? 'conversion-budget-table' : ''} data={data} onSelectRow={(row) => selectConversion(row.id)} />;
 }
 
 function StrategiesView({
@@ -2112,13 +1987,17 @@ function CoveredCallView({
     markedStrategyData: strategyData.filter((item) => item.marked),
     filteredStrategyData: strategyData.filter((item) => !item.marked && (!onlyActive || item.activeTrading)),
   }), [strategyData, onlyActive, ownsStock, keepStock]);
+  const symbolFilters = useSymbolColumnFilters(selectedUnderlying);
+  const markedSymbolFilters = useSymbolColumnFilters(selectedUnderlying);
   const table = useTable({
+    ...symbolFilters,
     features: coveredCallFeatures,
     defaultColumn: { filterFn: filterColumnRow },
     columns,
     data: filteredStrategyData,
   });
   const markedTable = useTable({
+    ...markedSymbolFilters,
     features: coveredCallFeatures,
     defaultColumn: { filterFn: filterColumnRow },
     columns,
@@ -2259,7 +2138,7 @@ function CoveredCallView({
         </div>
       )}
 
-      {markedStrategyData.length > 0 && (
+      {(markedStrategyData.length > 0 || markedSymbolFilters.state.columnFilters.length > 0) && (
         <section
           className="marked-opportunities mt-4"
           aria-label="فرصت‌های منتخب Covered Call"
@@ -2281,7 +2160,7 @@ function CoveredCallView({
             className="table-scroll max-h-[42vh]"
           >
             <Table className="strategy-fit-table">
-              <StrategyTableHeader table={markedTable} layout={columnLayout} marked />
+              <StrategyTableHeader filterScope={selectedUnderlying} table={markedTable} layout={columnLayout} marked />
               <TableBody>
                 {markedTable.getRowModel().rows.map((row) => (
                   <TableRow
@@ -2321,7 +2200,7 @@ function CoveredCallView({
             className="table-scroll max-h-[66vh]"
           >
             <Table className="strategy-fit-table">
-              <StrategyTableHeader table={table} layout={columnLayout} />
+              <StrategyTableHeader filterScope={selectedUnderlying} table={table} layout={columnLayout} />
               <TableBody>
                 {table.getRowModel().rows.map((row) => (
                   <TableRow
@@ -2569,13 +2448,17 @@ function BullCallSpreadView({
     [sizedStrategyData, onlyActive],
   );
   const visibleColumns = canSize ? [...bullCallColumns, ...bullCallSizingColumns] : bullCallColumns;
+  const symbolFilters = useSymbolColumnFilters(selectedUnderlying);
+  const markedSymbolFilters = useSymbolColumnFilters(selectedUnderlying);
   const table = useTable({
+    ...symbolFilters,
     features: coveredCallFeatures,
     defaultColumn: { filterFn: filterColumnRow },
     columns: visibleColumns,
     data: filteredStrategyData,
   });
   const markedTable = useTable({
+    ...markedSymbolFilters,
     features: coveredCallFeatures,
     defaultColumn: { filterFn: filterColumnRow },
     columns: visibleColumns,
@@ -2705,7 +2588,7 @@ function BullCallSpreadView({
         </div>
       )}
 
-      {markedStrategyData.length > 0 && (
+      {(markedStrategyData.length > 0 || markedSymbolFilters.state.columnFilters.length > 0) && (
         <section
           className="marked-opportunities mt-4"
           aria-label={`فرصت‌های منتخب ${strategyLabel}`}
@@ -2727,7 +2610,7 @@ function BullCallSpreadView({
             className="table-scroll max-h-[42vh]"
           >
             <Table className={`strategy-fit-table ${canSize ? 'bull-sized-table' : ''}`}>
-              <StrategyTableHeader table={markedTable} layout={columnLayout} marked />
+              <StrategyTableHeader filterScope={selectedUnderlying} table={markedTable} layout={columnLayout} marked />
               <TableBody>
                 {markedTable.getRowModel().rows.map((row) => (
                   <TableRow
@@ -2769,7 +2652,7 @@ function BullCallSpreadView({
             className="table-scroll max-h-[66vh]"
           >
             <Table className={`strategy-fit-table ${canSize ? 'bull-sized-table' : ''}`}>
-              <StrategyTableHeader table={table} layout={columnLayout} />
+              <StrategyTableHeader filterScope={selectedUnderlying} table={table} layout={columnLayout} />
               <TableBody>
                 {table.getRowModel().rows.map((row) => (
                   <TableRow
@@ -2832,6 +2715,8 @@ function ConversionView({
   activeBook: UnderlyingOrderBook | null;
   bookError: string;
 }) {
+  const [orderId, setOrderId] = useState<string | null>(null);
+  const selectConversion = (id: string) => { setOrderId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const onlyActive = useContext(OnlyActiveContext);
   const collateral = useStrategyCollateral('conversion');
   const { filter: collateralFilter, holding: collateralHolding } = collateral;
@@ -2935,6 +2820,7 @@ function ConversionView({
         return [
           {
             id,
+            showOrders: () => { setOrderId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); },
             callOption: call,
             putOption: put,
             activeTrading: analysis.activeTrading,
@@ -3052,6 +2938,7 @@ function ConversionView({
       budgetTotalInvestment: sizing?.totalInvestment ?? null,
       budgetRemaining: sizing?.remainingBudget ?? null };
   }), [strategyData, budgetActive, activeBook, investmentBudget, hasExistingUnderlying, conversionOwnedCostBasis, savedStock]);
+  const orderItem = orderId ? sizedStrategyData.find(item => item.id === orderId) : undefined;
   const markedStrategyData = useMemo(
     () => sizedStrategyData.filter((item) => item.marked),
     [sizedStrategyData],
@@ -3065,13 +2952,17 @@ function ConversionView({
     [sizedStrategyData, onlyActive],
   );
   const visibleColumns = budgetActive ? [...conversionColumns, ...conversionBudgetColumns] : conversionColumns;
+  const symbolFilters = useSymbolColumnFilters(selectedUnderlying);
+  const markedSymbolFilters = useSymbolColumnFilters(selectedUnderlying);
   const table = useTable({
+    ...symbolFilters,
     features: coveredCallFeatures,
     defaultColumn: { filterFn: filterColumnRow },
     columns: visibleColumns,
     data: filteredStrategyData,
   });
   const markedTable = useTable({
+    ...markedSymbolFilters,
     features: coveredCallFeatures,
     defaultColumn: { filterFn: filterColumnRow },
     columns: visibleColumns,
@@ -3093,18 +2984,22 @@ function ConversionView({
       className={`table-scroll ${marked ? 'max-h-[42vh]' : 'max-h-[66vh]'}`}
     >
       <Table className={`strategy-fit-table ${budgetActive ? 'conversion-budget-table' : ''}`}>
-        <StrategyTableHeader table={currentTable} layout={columnLayout} marked={marked} />
+        <StrategyTableHeader filterScope={selectedUnderlying} table={currentTable} layout={columnLayout} marked={marked} />
         <TableBody>
           {currentTable.getRowModel().rows.map((row) => (
             <TableRow
               key={row.id}
-              className={
+              tabIndex={0}
+              aria-label={`آماده‌سازی سفارش ${row.original.callTicker} و ${row.original.putTicker}`}
+              onClick={(event) => { if (!(event.target as HTMLElement).closest('button, a')) selectConversion(row.original.id); }}
+              onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) selectConversion(row.original.id); }}
+              className={`cursor-pointer ${
                 row.original.activeTrading
                   ? marked
                     ? 'marked-table-row'
                     : ''
                   : 'inactive-strategy-row'
-              }
+              }`}
             >
               {columnLayout.sort(row.getAllCells()).map((cell) => (
                 <TableCell
@@ -3123,6 +3018,14 @@ function ConversionView({
 
   return (
     <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7">
+      {orderItem?.callOption && orderItem.putOption && <ConversionOrderPanel key={orderItem.id}
+        call={orderItem.callOption} put={orderItem.putOption} active={orderItem.activeTrading}
+        callQuantity={investmentBudgetInput.trim() ? orderItem.budgetCallContracts ?? 0 : orderItem.callContracts}
+        putQuantity={investmentBudgetInput.trim() ? orderItem.budgetPutContracts ?? 0 : orderItem.putContracts}
+        underlyingAsk={activeBook?.ask ?? 0} underlyingAskVolume={activeBook?.askVolume ?? 0}
+        ownsUnderlying={Boolean(savedStock || hasExistingUnderlying)} executableVolume={orderItem.executableVolume}
+        collateralFilter={collateralFilter} collateralHolding={collateralHolding}
+        onClose={() => setOrderId(null)} />}
       {chartConfig && (
         <StrategyPayoffChart
           config={chartConfig}
@@ -3268,7 +3171,7 @@ function ConversionView({
         </div>
       )}
 
-      {markedStrategyData.length > 0 && (
+      {(markedStrategyData.length > 0 || markedSymbolFilters.state.columnFilters.length > 0) && (
         <section
           className="marked-opportunities mt-4"
           aria-label="فرصت‌های منتخب Conversion"
