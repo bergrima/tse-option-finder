@@ -1,0 +1,108 @@
+import { spawn } from 'node:child_process';
+import { createConnection } from 'node:net';
+import { readFile, unlink, access } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { stopOwnedChild } from './local-update-core.mjs';
+import { pythonExecutable } from './runtime-paths.mjs';
+
+const delay = ms => new Promise(resolveDelay => setTimeout(resolveDelay, ms));
+async function portOpen(host, port) {
+  return new Promise(resolveOpen => {
+    const socket = createConnection({ host, port });
+    const finish = result => { socket.destroy(); resolveOpen(result); };
+    socket.setTimeout(750);
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+    socket.once('timeout', () => finish(false));
+  });
+}
+async function ready(name) {
+  const response = await fetch(name === 'backend' ? 'http://127.0.0.1:8000/health' : 'http://localhost:3000', { signal: AbortSignal.timeout(3000) });
+  if (!response.ok) return false;
+  if (name === 'backend') return (await response.json()).service === 'option-finder-financial';
+  return (await response.text()).includes('دیده‌بان آپشن');
+}
+
+export function createAppServices(root, logFd) {
+  const children = new Map();
+  const paused = new Set();
+  let legacy = false;
+  async function start(name) {
+    const python = pythonExecutable(root);
+    const cli = join(root, 'node_modules', 'vinext', 'dist', 'cli.js');
+    await access(name === 'backend' ? python : cli);
+    const command = name === 'backend' ? python : process.execPath;
+    const args = name === 'backend'
+      ? ['-m', 'uvicorn', 'financial_service.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000', '--reload', '--reload-dir', 'backend', '--no-access-log']
+      : [cli, 'dev', '--port', '3000'];
+    const child = spawn(command, args, { cwd: root, windowsHide: true, shell: false,
+      env: { ...process.env, VINEXT_NO_DEV_LOCK: '0', OPTION_FINDER_MANAGED: '1' }, stdio: ['ignore', logFd, logFd] });
+    children.set(name, child);
+    let launchError;
+    child.once('error', error => { launchError = error; });
+    child.once('exit', () => { if (children.get(name) === child) children.delete(name); });
+    for (let i = 0; i < 90; i++) {
+      if (launchError || child.exitCode !== null || child.signalCode !== null) {
+        if (children.get(name) === child) children.delete(name);
+        throw new Error(`اجرای ${name === 'backend' ? 'سرویس مالی' : 'داشبورد'} ناموفق بود. فایل گزارش اجرای محلی را بررسی کن.`);
+      }
+      if (await ready(name).catch(() => false)) return;
+      await delay(1000);
+    }
+    await stopOwnedChild(child);
+    throw new Error('راه‌اندازی برنامه بیش از حد طول کشید.');
+  }
+  async function launch() {
+    for (const name of ['backend', 'frontend']) {
+      if (children.has(name)) continue;
+      const running = name === 'backend' ? await portOpen('127.0.0.1', 8000)
+        : await portOpen('127.0.0.1', 3000) || await portOpen('::1', 3000);
+      if (running) {
+        if (!await ready(name).catch(() => false)) throw new Error(`پورت ${name === 'backend' ? '8000' : '3000'} در اختیار سرویس دیگری است.`);
+        if (name === 'frontend') {
+          const lock = JSON.parse(await readFile(join(root, '.vinext', 'dev', 'lock.json'), 'utf8'));
+          const normalize = value => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value);
+          if (!lock.cwd || normalize(lock.cwd) !== normalize(root) || lock.port !== 3000) {
+            throw new Error('داشبورد بازشده متعلق به این پوشه نیست؛ اجرای قبلی را ببند.');
+          }
+        }
+        legacy = true; // Reuse, but never kill processes we did not create.
+        continue;
+      }
+      if (name === 'frontend') {
+        const path = join(root, '.vinext', 'dev', 'lock.json');
+        try {
+          const lock = JSON.parse(await readFile(path, 'utf8'));
+          if (!Number.isSafeInteger(lock.pid) || lock.pid <= 0) throw new Error('قفل اجرای قبلی معتبر نیست.');
+          let alive = true;
+          try { process.kill(lock.pid, 0); } catch (error) { if (error.code === 'ESRCH') alive = false; }
+          if (alive) throw new Error('اجرای قبلی هنوز در حال راه‌اندازی است؛ کمی صبر کن و دوباره اجرا کن.');
+          await unlink(path);
+        } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+      await start(name);
+    }
+    return { restartRequired: legacy };
+  }
+  return {
+    launch,
+    async pause() {
+      for (const [name, child] of children) {
+        paused.add(name);
+        await stopOwnedChild(child);
+        children.delete(name);
+      }
+    },
+    async resume() {
+      for (const name of ['backend', 'frontend']) {
+        if (!paused.has(name)) continue;
+        if (children.has(name)) {
+          if (!await ready(name).catch(() => false)) throw new Error('اجرای سرویس قبلی کامل نشده است.');
+          paused.delete(name); continue;
+        }
+        await start(name); paused.delete(name);
+      }
+      return { restartRequired: legacy || children.size < 2 };
+    },
+  };
+}

@@ -15,6 +15,7 @@ import { DataFreshness, PerformanceDetails, AnalysisStatus } from '@/components/
 import { oldestQuoteTimestamp, type FeedSource } from '@/lib/data-freshness';
 import { recordTiming } from '@/lib/performance-metrics';
 import { PositionsMonitor } from '@/components/positions-monitor';
+import { AppUpdateButton } from '@/components/app-update-button';
 import type { FinancialStrategy } from '@/lib/financial-api';
 import {
   Activity,
@@ -1186,6 +1187,7 @@ export default function Home() {
           </nav>
 
           <div className="flex items-center gap-2">
+            <AppUpdateButton />
             <Button
               variant="outline"
               size="lg"

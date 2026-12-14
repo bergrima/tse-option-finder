@@ -14,7 +14,10 @@ const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === 'seatbelt';
 
 const localBindingConfig = {
   main: 'vinext/server/fetch-handler',
-  compatibility_flags: ['nodejs_compat'],
+  compatibility_flags: ['nodejs_compat', 'nodejs_compat_populate_process_env'],
+  vars: Object.fromEntries(
+    process.env.FINANCIAL_API_URL ? [['FINANCIAL_API_URL', process.env.FINANCIAL_API_URL]] : [],
+  ),
   d1_databases: d1
     ? [
         {
@@ -46,9 +49,10 @@ export default defineConfig(async () => {
 
   return {
     css: { postcss: { plugins: [tailwindcss()] } },
-    server: isCodexSeatbeltSandbox
-      ? { watch: { useFsEvents: false, usePolling: true } }
-      : undefined,
+    server: {
+      ...(isCodexSeatbeltSandbox ? { watch: { useFsEvents: false, usePolling: true } } : {}),
+      ...(process.env.OPTION_FINDER_MANAGED === '1' ? { port: 3000, strictPort: true } : {}),
+    },
     plugins: [
       vinext(),
       sites(),

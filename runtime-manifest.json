@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "platform": "windows-x64",
+  "runtimes": [
+    {
+      "name": "Node.js 22.24.0",
+      "key": "node",
+      "directory": "node-v22.24.0-win-x64",
+      "executable": "node.exe",
+      "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+      "hashAlgorithm": "SHA256",
+      "hash": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+      "archive": "zip",
+      "archiveRoot": "node-v22.24.0-win-x64"
+    },
+    {
+      "name": "Python 3.13.18",
+      "key": "python",
+      "directory": "python-3.13.18-20261211",
+      "executable": "python.exe",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "hashAlgorithm": "SHA256",
+      "hash": "4a00e4412e88a7fd2ca85331432f975f1da007e125b304a36c5b21a7a443bdfc",
+      "archive": "tar.gz",
+      "archiveRoot": "python"
+    },
+    {
+      "name": "Git 2.56.1.2",
+      "key": "git",
+      "directory": "git-2.56.1.2",
+      "executable": "cmd/git.exe",
+      "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+      "hashAlgorithm": "SHA256",
+      "hash": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+      "archive": "zip",
+      "archiveRoot": "."
+    },
+    {
+      "name": "pnpm 11.25.0",
+      "key": "pnpm",
+      "directory": "pnpm-11.25.0",
+      "executable": "package/bin/pnpm.mjs",
+      "url": "https://registry.npmjs.org/pnpm/-/pnpm-11.25.0.tgz",
+      "hashAlgorithm": "SHA512",
+      "hash": "5cde925b4f075f725eb71fbae18a42ffe784524789f19b61c731cb8721ec28aaee160e01a8d5af4fedb2a42cdbf300efe23db356b0d4a17b4d63e11f8ab7c956",
+      "archive": "tar.gz",
+      "archiveRoot": "."
+    }
+  ]
+}

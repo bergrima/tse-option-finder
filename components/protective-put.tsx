@@ -5,7 +5,7 @@ import { Activity, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { columnFilteringFeature, createColumnHelper, createFilteredRowModel, createSortedRowModel, rowSortingFeature, tableFeatures, useTable } from '@tanstack/react-table';
 import type { OptionRow, UnderlyingOrderBook } from '@/domain/market';
 import { formatJalaliMaturity } from '@/lib/strike-reach';
-import { analyzeProtectivePut, assetBuyFee, nearestProtectivePuts, protectivePutOrderDrafts, PROTECTIVE_PUT_CONTRACT_SIZE, type ProtectivePutResult } from '@/lib/protective-put';
+import { analyzeProtectivePut, nearestProtectivePuts, protectivePutOrderDrafts, PROTECTIVE_PUT_CONTRACT_SIZE, type ProtectivePutResult } from '@/lib/protective-put';
 import { StrategyPayoffChart, type StrategyChartConfig } from '@/components/strategy-payoff-chart';
 import { ProtectivePutOrderPanel } from '@/components/protective-put-order-panel';
 import { ProtectivePutAlarm } from '@/components/protective-put-alarm';
@@ -53,7 +53,7 @@ const protectivePutColumns = protectivePutColumn.columns([
 ]);
 
 function numeric(value: string) {
-  const result = Number(value.replaceAll(',', ''));
+  const result = Number(value.replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit))).replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))).replace(/[٬,\s]/g, '').replace('٫', '.'));
   return Number.isFinite(result) ? result : 0;
 }
 
@@ -82,8 +82,6 @@ export function ProtectivePut({
   optionsFetchedAt: string;
   onAlarmActiveChange: (active: boolean) => void;
 }) {
-  const [ownsUnderlying, setOwnsUnderlying] = useState(true);
-  const [ownedCostBasis, setOwnedCostBasis] = useState('');
   const [assetVolume, setAssetVolume] = useState('');
   const [chartId, setChartId] = useState<string | null>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
@@ -98,11 +96,9 @@ export function ProtectivePut({
   const spot = activeBook?.last ?? selectedRows[0]?.underlyingLast ?? 0;
   const assetKind = activeBook?.assetKind ?? 'stock';
   const volume = numeric(assetVolume);
-  const basis = ownsUnderlying ? numeric(ownedCostBasis) : spot * (1 + assetBuyFee(assetKind));
+  const canAnalyze = Number.isSafeInteger(volume) && volume > 0 && volume % PROTECTIVE_PUT_CONTRACT_SIZE === 0;
   const candidates = useMemo(() => nearestProtectivePuts(selectedRows, spot), [selectedRows, spot]);
   const results = candidates.map((option) => analyzeProtectivePut(option, {
-    ownsUnderlying,
-    ownedCostBasis: basis,
     assetVolume: volume,
     spot,
     assetKind,
@@ -113,8 +109,8 @@ export function ProtectivePut({
   const symbolFilters = useSymbolColumnFilters(selectedUnderlying);
   const table = useTable({ ...symbolFilters, features: protectivePutFeatures, columns: protectivePutColumns, data: tableData, defaultColumn: { filterFn: filterColumnRow } });
   const columnLayout = useColumnLayout('option-finder:columns:protective-put', table.getAllLeafColumns().map((column) => column.id));
-  const chartItem = chartId ? results.find((item) => item.id === chartId) : undefined;
-  const orderItem = orderId ? results.find((item) => item.id === orderId) : undefined;
+  const chartItem = canAnalyze && chartId ? results.find((item) => item.id === chartId) : undefined;
+  const orderItem = canAnalyze && orderId ? results.find((item) => item.id === orderId) : undefined;
   const activeFilters = symbolFilters.state.columnFilters.flatMap(({ id, value }) => {
     const column = table.getAllLeafColumns().find(column => column.id === id);
     return value ? [{ id, label: String(column?.columnDef.header ?? id), value: value as ColumnFilter,
@@ -125,12 +121,11 @@ export function ProtectivePut({
     title: `Protective Put · ${chartItem.option.ticker}`,
     subtitle: `${selectedUnderlying} · سررسید ${formatJalaliMaturity(chartItem.option.maturity, chartItem.option.maturityJalali)}`,
     spotPrice: spot,
-    capitalRequired: chartItem.costBasis * volume + chartItem.totalPremium,
+    capitalRequired: chartItem.breakEven * volume,
     daysToMaturity: chartItem.option.daysToMaturity,
     strike: chartItem.option.strikePrice,
     breakEven: chartItem.breakEven,
     units: volume,
-    totalEntryCost: chartItem.costBasis * volume + chartItem.totalPremium,
     exerciseCostTotal: (chartItem.option.strikePrice - chartItem.netExerciseProceedsPerShare) * volume,
     maxLoss: chartItem.maxLoss,
   } : null;
@@ -139,17 +134,16 @@ export function ProtectivePut({
     : activeBook?.sellQueue
       ? { tone: 'amber', text: 'دارایی پایه صف فروش است؛ احتمال گران‌بودن بیمه را در تصمیم خود لحاظ کنید.' }
       : null;
-  const canAnalyze = volume > 0 && basis > 0;
-  const canArmAlarm = canAnalyze && Number.isSafeInteger(volume) && volume % PROTECTIVE_PUT_CONTRACT_SIZE === 0;
+  const canArmAlarm = canAnalyze;
   const alarmMatches = table.getRowModel().rows.map(row => row.original)
-    .filter(item => protectivePutOrderDrafts(item, volume, ownsUnderlying, activeBook).ready);
-  const alarmScope = JSON.stringify([selectedUnderlying, ownsUnderlying, ownsUnderlying ? numeric(ownedCostBasis) : null, volume, onlyActive,
+    .filter(item => protectivePutOrderDrafts(item, volume, activeBook).ready);
+  const alarmScope = JSON.stringify(['strike-insurance-v2', selectedUnderlying, volume, onlyActive,
     activeFilters.map(filter => [filter.id, filter.value.expression]).sort((a, b) => a[0].localeCompare(b[0]))]);
 
   return (
     <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7" dir="rtl">
       {orderItem && <ProtectivePutOrderPanel key={orderItem.id} result={orderItem} assetVolume={volume}
-        ownsUnderlying={ownsUnderlying} book={activeBook} onClose={() => setOrderId(null)} />}
+        book={activeBook} onClose={() => setOrderId(null)} />}
       {chartConfig && <StrategyPayoffChart config={chartConfig} onClose={() => setChartId(null)} />}
       <Button variant="ghost" size="sm" onClick={onBack}>بازگشت به استراتژی‌ها <ArrowLeft className="size-3.5 rotate-180" /></Button>
       <header className="strategy-hero mt-3">
@@ -157,20 +151,11 @@ export function ProtectivePut({
         <div><p className="text-xs font-bold text-blue-700">بیمه دارایی پایه با خرید اختیار فروش</p><h2 className="text-2xl font-black" dir="ltr">Protective Put</h2></div>
       </header>
 
-      <div className="mt-4 grid gap-3 rounded-xl border bg-slate-50 p-4 md:grid-cols-4">
+      <div className="mt-4 grid gap-3 rounded-xl border bg-slate-50 p-4 md:grid-cols-2">
         <label className="grid gap-1.5 text-xs font-bold text-muted-foreground">نام دارایی پایه
           <NativeSelect value={selectedUnderlying} onChange={(event) => onUnderlyingChange(event.target.value)} className="h-10 bg-white">
             {underlyings.map(([symbol, info]) => <NativeSelectOption key={symbol} value={symbol}>{symbol} — {info.market}</NativeSelectOption>)}
           </NativeSelect>
-        </label>
-        <fieldset className="grid gap-1.5 text-xs font-bold text-muted-foreground"><legend>وضعیت دارایی</legend>
-          <div className="flex h-10 rounded-lg border bg-white p-1">
-            <button type="button" className={`flex-1 rounded-md ${ownsUnderlying ? 'bg-slate-900 text-white' : ''}`} onClick={() => setOwnsUnderlying(true)}>دارم</button>
-            <button type="button" className={`flex-1 rounded-md ${!ownsUnderlying ? 'bg-slate-900 text-white' : ''}`} onClick={() => setOwnsUnderlying(false)}>می‌خواهم بخرم</button>
-          </div>
-        </fieldset>
-        <label className="grid gap-1.5 text-xs font-bold text-muted-foreground">{ownsUnderlying ? 'بهای تمام‌شده هر سهم پس از کارمزد' : 'بهای تمام‌شده خودکار هر سهم'}
-          <Input className="h-10 bg-white" inputMode="decimal" value={ownsUnderlying ? ownedCostBasis : basis ? String(Math.round(basis)) : ''} onChange={(event) => setOwnedCostBasis(event.target.value)} disabled={!ownsUnderlying} placeholder="ریال" />
         </label>
         <label htmlFor="protective-put-volume" className="grid gap-1.5 text-xs font-bold text-muted-foreground">حجم دارایی
           <Input id="protective-put-volume" className="h-10 bg-white" inputMode="numeric" value={assetVolume} onChange={(event) => setAssetVolume(event.target.value)} placeholder="تعداد سهم / واحد" />
@@ -180,7 +165,6 @@ export function ProtectivePut({
       <div className="mt-3 flex flex-wrap gap-2 text-xs">
         <Badge variant="outline">آخرین قیمت: {spot > 0 ? money.format(spot) : '—'} ریال</Badge>
         <Badge variant="outline">هر قرارداد: {money.format(PROTECTIVE_PUT_CONTRACT_SIZE)} سهم</Badge>
-        {!ownsUnderlying && <Badge variant="outline">خرید با کارمزد: {basis > 0 ? money.format(basis) : '—'} ریال</Badge>}
         {activeBook?.tradingActive === false && <Badge variant="destructive">معاملات دارایی پایه غیرفعال است</Badge>}
       </div>
       {queueAlert && <div className={`mt-3 rounded-xl border px-4 py-3 text-sm ${queueAlert.tone === 'emerald' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>{queueAlert.text}</div>}
@@ -197,7 +181,7 @@ export function ProtectivePut({
 
       <div className="strategy-table-panel mt-4">
         {!canAnalyze ? (
-          <div className="p-8 text-center text-sm text-muted-foreground">برای شروع بررسی زنجیره، بهای تمام‌شده و حجم دارایی را وارد کنید.</div>
+          <div className="p-8 text-center text-sm text-muted-foreground">حجم دارایی را به‌صورت عدد صحیح و مضربی از ۱٬۰۰۰ سهم / واحد وارد کنید.</div>
         ) : loading ? (
           <div className="p-8 text-center text-sm text-muted-foreground">در حال دریافت زنجیره…</div>
         ) : tableData.length === 0 ? (
@@ -241,7 +225,7 @@ export function ProtectivePut({
           </>
         )}
       </div>
-      <p className="mt-3 text-[11px] leading-6 text-muted-foreground">حداکثر زیان با فرض اعمال فیزیکی Put محاسبه شده و کارمزد اعمال، مالیات انتقال سهام (فقط برای سهام) و کارمزد خرید Put را در بر می‌گیرد. فاصله تا حداکثر زیان، فاصله قیمت اعمال تا آخرین قیمت پایه است. تعداد قرارداد لازم رو به بالا نمایش داده می‌شود؛ برای اجرای دقیق بیمه، حجم دارایی باید مضربی از اندازه قرارداد باشد.</p>
+      <p className="mt-3 text-[11px] leading-6 text-muted-foreground">مبنای محاسبات و نمودار، قیمت اعمال پوت است. سربه‌سر = قیمت اعمال پوت + پریمیوم با کارمزد خرید. حداکثر زیان شامل هزینهٔ بیمه، کارمزد اعمال و مالیات انتقال سهام (فقط برای سهام) است. فاصله تا حداکثر زیان، افت لازم تا قیمت اعمال است؛ اگر قیمت پایه از قبل در این محدوده باشد، صفر نمایش داده می‌شود. سود و زیان این مدل بر مبنای قیمت خرید واقعی سهم نیست.</p>
     </section>
   );
 }

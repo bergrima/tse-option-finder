@@ -5,6 +5,7 @@ import { CircleDollarSign, X } from 'lucide-react';
 import { bullCallPayoffAt, type BullCallPayoff } from '@/lib/hedged-bull-call-spread';
 import { fixedIncomeOpportunityCost } from '@/lib/positions';
 import { conversionPayoffAt } from '@/lib/conversion-payoff';
+import { protectivePutPayoffAt, protectivePutMaxLossDistance } from '@/lib/protective-put';
 import { effectiveYtm, formatSignedPercent, formatYtm, percentDistance } from '@/lib/format';
 
 type StrategyChartBase = {
@@ -57,7 +58,6 @@ export type StrategyChartConfig = StrategyChartBase & (
       strike: number;
       breakEven: number;
       units: number;
-      totalEntryCost: number;
       exerciseCostTotal: number;
       maxLoss: number;
     }
@@ -120,9 +120,7 @@ export function strategyPayoffAt(config: StrategyChartConfig, price: number, aft
     }, price, afterStrike) + interest;
   }
   if (config.kind === 'protective-put') {
-    const exercised = price < config.strike || (afterStrike && price === config.strike);
-    const expiryValue = config.units * (exercised ? config.strike : price);
-    return expiryValue - config.totalEntryCost - (exercised ? config.exerciseCostTotal : 0);
+    return protectivePutPayoffAt(config, price, afterStrike);
   }
   return conversionPayoffAt(config, price, afterStrike) + interest;
 }
@@ -156,7 +154,7 @@ function strategyMetrics(config: StrategyChartConfig) {
   }
   if (config.kind === 'protective-put') {
     return [
-      { label: 'نقطه سر‌به‌سر', value: config.maxLoss === 0 ? null : config.breakEven, tone: 'neutral' },
+      { label: 'نقطه سر‌به‌سر', value: config.breakEven, tone: 'neutral' },
       { label: 'قیمت اعمال Put', value: config.strike, tone: 'buy' },
       { label: 'حداکثر زیان', value: config.maxLoss, tone: 'loss' },
     ] as const;
@@ -280,7 +278,7 @@ export function StrategyPayoffChart({
     ? (hovered.payoff / config.capitalRequired) * 100
     : Number.NaN;
   const hoverYtm = effectiveYtm(hoverReturnPercent, config.daysToMaturity);
-  const breakEvenPrice = config.kind === 'conversion' || config.kind === 'protective-put' && config.maxLoss === 0 ? null : config.breakEven;
+  const breakEvenPrice = config.kind === 'conversion' ? null : config.breakEven;
   const maxReturnPrice = config.kind === 'covered-call' ? config.strike
     : config.kind === 'bull-call-spread' ? config.shortStrike : null;
 
@@ -320,6 +318,9 @@ export function StrategyPayoffChart({
           </div>
         </div>
 
+        {config.kind === 'protective-put' && <p className="px-4 pb-3 text-xs leading-6 text-muted-foreground">
+          مبنای این نمودار قیمت اعمال پوت است؛ سربه‌سر = قیمت اعمال + هزینهٔ بیمه با کارمزد خرید. هزینهٔ اعمال و مالیات در کف زیان لحاظ شده‌اند.
+        </p>}
         <div className="payoff-chart-shell" dir="ltr">
           <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} aria-label={`نمودار سود و زیان ${config.title}`}>
             <defs>
@@ -421,7 +422,7 @@ export function StrategyPayoffChart({
               )}
               {(!singleOption || config.side === 'buy') && <>
               <div className={`payoff-tooltip-row ${hoverReturnPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                <span>{config.kind === 'conversion' ? 'بازده سرمایه درگیر:' : 'بازده درصدی:'}</span>
+                <span>{config.kind === 'conversion' ? 'بازده سرمایه درگیر:' : config.kind === 'protective-put' ? 'بازده بر مبنای اعمال و بیمه:' : 'بازده درصدی:'}</span>
                 <strong dir="ltr">{formatSignedPercent(hoverReturnPercent)}</strong>
               </div>
               <div className="payoff-tooltip-row">
@@ -444,6 +445,10 @@ export function StrategyPayoffChart({
 
                       {maxReturnPrice === null ? '۰٫۰۰٪' : formatSignedPercent(percentDistance(maxReturnPrice, hovered.price))}
                     </strong>
+                  </div>}
+                  {config.kind === 'protective-put' && <div className="payoff-tooltip-row">
+                    <span>فاصله تا حداکثر زیان:</span>
+                    <strong dir="ltr">{formatSignedPercent(protectivePutMaxLossDistance(config.strike, hovered.price))}</strong>
                   </div>}
                 </>
               )}

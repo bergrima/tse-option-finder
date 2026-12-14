@@ -9,10 +9,9 @@ import { formatNumber, normalizePersian } from '@/lib/format';
 import { checkExtension, connectionLabels, requestExtension, type ExtensionConnection } from '@/lib/rivas-extension';
 import { Button } from '@/components/ui/button';
 
-export function ProtectivePutOrderPanel({ result, assetVolume, ownsUnderlying, book, onClose }: {
+export function ProtectivePutOrderPanel({ result, assetVolume, book, onClose }: {
   result: ProtectivePutResult;
   assetVolume: number;
-  ownsUnderlying: boolean;
   book: UnderlyingOrderBook | null;
   onClose: () => void;
 }) {
@@ -24,7 +23,7 @@ export function ProtectivePutOrderPanel({ result, assetVolume, ownsUnderlying, b
     void checkExtension().then(value => { if (mounted) setConnection(value); });
     return () => { mounted = false; };
   }, []);
-  const { legs, reasons } = protectivePutOrderDrafts(result, assetVolume, ownsUnderlying, book);
+  const { legs, reasons } = protectivePutOrderDrafts(result, assetVolume, book);
 
   async function prepareOrder(key: string) {
     const leg = legs.find(item => item.key === key);
@@ -75,14 +74,14 @@ export function ProtectivePutOrderPanel({ result, assetVolume, ownsUnderlying, b
         <div className="flex items-center justify-between gap-2"><strong className="text-emerald-600 dark:text-emerald-400">{leg.label}</strong><ArrowUpRight className="size-4" /></div>
         <div className="mt-2 font-bold">{normalizePersian(leg.order.ticker)}</div>
         <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
-          <div><span className="text-xs text-muted-foreground">قیمت (ریال)</span><strong className="block">{leg.owned ? '—' : formatNumber(leg.order.price)}</strong></div>
+          <div><span className="text-xs text-muted-foreground">قیمت (ریال)</span><strong className="block">{formatNumber(leg.order.price)}</strong></div>
           <div><span className="text-xs text-muted-foreground">{leg.key === 'stock' ? 'تعداد سهم / واحد' : 'تعداد قرارداد'}</span><strong className="block">{formatNumber(leg.order.quantity)}</strong></div>
         </div>
-        <small className="mt-3 block text-muted-foreground">{leg.owned ? 'دارایی را از قبل داری؛ خرید مجدد لازم نیست.' : connection === 'connected' ? 'آماده‌سازی سفارش در ریواس' : 'اتصال به افزونه ریواس'}</small>
+        <small className="mt-3 block text-muted-foreground">{leg.disabled ? leg.reasons.join(' · ') : connection === 'connected' ? 'آماده‌سازی سفارش در ریواس' : 'اتصال به افزونه ریواس'}</small>
       </button>)}
     </div>
     {reasons.length > 0 && <p className="mt-2 text-sm text-muted-foreground">{reasons.join(' · ')}</p>}
-    {!ownsUnderlying && <p className="mt-2 text-xs text-muted-foreground">قیمت سفارش خرید دارایی، بهترین عرضه (Ask) است؛ تحلیل جدول بر اساس آخرین قیمت محاسبه می‌شود.</p>}
+    <p className="mt-2 text-xs text-muted-foreground">اگر سهم را داری، فقط کارت خرید پوت را استفاده کن. خرید دارایی پایه اختیاری و با بهترین عرضه (Ask) است؛ مبنای محاسبات جدول، قیمت اعمال پوت است.</p>
     <p className="mt-2 text-xs text-muted-foreground">{connectionLabels[connection]} قیمت و حجم با بازار تغییر می‌کند. ثبت نهایی هر سفارش در ریواس انجام می‌شود.</p>
     <output aria-live="polite" className="mt-1 block text-xs">{status}</output>
   </section>;
