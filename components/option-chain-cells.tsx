@@ -1,21 +1,7 @@
 import type { HTMLAttributes } from 'react';
-import { Activity } from 'lucide-react';
 import type { OptionRow } from '@/domain/market';
 import { formatNumber, formatPercent, normalizePersian } from '@/lib/format';
 import { TableCell, TableHead } from '@/components/ui/table';
-
-export function ChainChartCell({ option, className, onOpen }: { option?: OptionRow; className: string; onOpen: (id: string) => void }) {
-  return (
-    <TableCell className={`border-x border-slate-100 px-2 text-center ${className}`}>
-      {option ? (
-        <button type="button" className="chart-button chart-button-blue" aria-label={`نمودار سود و زیان ${normalizePersian(option.ticker)}`} onClick={() => onOpen(option.id)}>
-          <Activity aria-hidden="true" />
-          <span>چارت</span>
-        </button>
-      ) : '—'}
-    </TableCell>
-  );
-}
 
 export function ChainHead({ children, className = '', ...props }: HTMLAttributes<HTMLTableCellElement>) {
   return (
@@ -26,7 +12,6 @@ export function ChainHead({ children, className = '', ...props }: HTMLAttributes
 }
 
 export const chainColumnLabels = {
-  chart: 'چارت',
   ticker: 'نماد',
   lastPrice: 'آخرین',
   bid: 'قیمت تقاضا',

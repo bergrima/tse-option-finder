@@ -7,6 +7,7 @@ import { ConversionOrderPanel } from '@/components/conversion-order-panel';
 import { BullCallOrderPanel } from '@/components/bull-call-order-panel';
 import { ProtectivePut } from '@/components/protective-put';
 import { OptionChainTable } from '@/components/option-chain-table';
+import { LongCallTable } from '@/components/long-call-table';
 import { MiniStatCard, MoneynessBadge, StrategyFilterInput, StrategyFilterSummary, StrategySortControls, StrategyToggle, TradingStatusBadge } from '@/components/strategy-table-ui';
 import { columnFilterKind, filterColumnRow, type ColumnFilter } from '@/lib/column-filter';
 import { StrategyCollateralControls, StrategyCollateralProvider, useStrategyCollateral } from '@/components/strategy-collateral-filter';
@@ -81,7 +82,6 @@ import { useColumnLayout } from '@/hooks/use-column-layout';
 import { useSymbolColumnFilters } from '@/hooks/use-symbol-filters';
 import { sizeBullCallByMaxLoss } from '@/lib/bull-call-risk-sizing';
 import { sizeConversionByInvestment } from '@/lib/conversion-sizing';
-import { positionExerciseCosts, positionLegEntry, type PositionLeg } from '@/lib/positions';
 import { fetchDeduped } from '@/lib/api-client';
 import { formatJalaliMaturity } from '@/lib/strike-reach';
 import { formatNumber, formatPercent, formatSignedPercent, formatYtm as formatSharedYtm, normalizePersian, percentDistance } from '@/lib/format';
@@ -93,6 +93,7 @@ import {
 type View =
   | 'positions'
   | 'chain'
+  | 'long-call'
   | 'strategies'
   | 'covered-call'
   | 'bull-call-spread'
@@ -938,7 +939,6 @@ export default function Home() {
   const [conversionInvestmentBudget, setConversionInvestmentBudget] = useState('');
   const [protectivePutAlarmActive, setProtectivePutAlarmActive] = useState(false);
   const [view, setView] = useState<View>('chain');
-  const [chainChartId, setChainChartId] = useState<string | null>(null);
   const [optionsHealthy, setOptionsHealthy] = useState(false);
   const [rows, setRows] = useState<OptionRow[]>([]);
   const [selectedUnderlying, setSelectedUnderlying] = useState('');
@@ -1128,7 +1128,6 @@ export default function Home() {
     underlyingBook?.insCode === underlyingInsCode ? underlyingBook : null;
   const liveUnderlyingPrice =
     activeBook?.last ?? optionUnderlyingQuote?.underlyingLast ?? 0;
-  const chartOption = activeRows.find((row) => row.id === chainChartId);
   const closestStrike = pairs.reduce<number | null>((closest, pair) => {
     if (!liveUnderlyingPrice) return null;
     if (closest === null) return pair.strikePrice;
@@ -1179,7 +1178,7 @@ export default function Home() {
             </button>
             <button
               type="button"
-              className={`nav-item ${view === 'strategies' || view === 'hedged-bull-call-spread' || view === 'protective-put' || isStrategyView(view) ? 'nav-item-active' : 'text-muted-foreground'}`}
+              className={`nav-item ${view === 'strategies' || view === 'long-call' || view === 'hedged-bull-call-spread' || view === 'protective-put' || isStrategyView(view) ? 'nav-item-active' : 'text-muted-foreground'}`}
               onClick={() => setView('strategies')}
             >
               <Puzzle className="size-4" /> استراتژی
@@ -1207,7 +1206,7 @@ export default function Home() {
         <DataFreshness sources={[
           ...(feedSources.length ? feedSources.map(source => ({ ...source, healthy: source.healthy && !feedError, error: feedError || source.error }))
             : [{ label: 'آپشن‌ها', fetchedAt: updatedAt, healthy: optionsHealthy, error: feedError }]),
-          ...(view !== 'strategies' && view !== 'positions' && !(allSymbols && view !== 'chain' && view !== 'protective-put')
+          ...(view !== 'strategies' && view !== 'positions' && !(allSymbols && view !== 'chain' && view !== 'long-call' && view !== 'protective-put')
             ? [{ label: `دارایی پایه ${normalizePersian(selectedUnderlying)}`, fetchedAt: activeBook?.fetchedAt ?? '', healthy: !!activeBook && !bookError, error: bookError }] : []),
         ]} />
       </section>
@@ -1225,17 +1224,13 @@ export default function Home() {
       )}
       {view === 'positions' ? (
         <PositionsMonitor rows={rows} fetchedAt={updatedAt} sourceHealthy={optionsHealthy} />
-      ) : view === 'chain' ? (
+      ) : view === 'chain' || view === 'long-call' ? (
         <section className="mx-auto w-full px-3 py-5 sm:px-4 sm:py-7 xl:px-5">
-          {chartOption && (
-            <ChainOptionChart
-              key={chartOption.id}
-              option={chartOption}
-              spot={liveUnderlyingPrice}
-              assetKind={activeBook?.assetKind}
-              onClose={() => setChainChartId(null)}
-            />
-          )}
+          {view === 'long-call' && <div className="mb-4" dir="rtl">
+            <Button variant="ghost" size="sm" onClick={() => setView('strategies')}><ArrowRight className="size-4" />بازگشت به استراتژی‌ها</Button>
+            <h2 className="mt-2 text-2xl font-black" dir="ltr">Long Call</h2>
+            <p className="mt-2 text-xs text-muted-foreground">سربه‌سر = قیمت اعمال + Ask؛ فاصله تا سربه‌سر = (سربه‌سر − قیمت فعلی دارایی پایه) / قیمت فعلی دارایی پایه × ۱۰۰. محاسبه بدون کارمزد است؛ فاصلهٔ منفی یعنی قیمت فعلی بالاتر از سربه‌سر قرار دارد.</p>
+          </div>}
           <div className="chain-toolbar">
             <div className="min-w-[220px]">
               <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
@@ -1308,7 +1303,7 @@ export default function Home() {
           )}
 
           <div className="mt-5 flex items-center gap-2 text-xs font-bold text-emerald-700">
-            <Activity className="size-4" /> زنجیره قراردادها
+            <Activity className="size-4" /> {view === 'long-call' ? 'قراردادهای خرید کال · Long Call' : 'زنجیره قراردادها'}
           </div>
 
           <div
@@ -1347,7 +1342,9 @@ export default function Home() {
                 </h3>
               </div>
             ) : (
-              <OptionChainTable pairs={pairs} underlyingPrice={liveUnderlyingPrice} closestStrike={closestStrike} onOpenChart={setChainChartId} />
+              view === 'long-call'
+                ? <LongCallTable rows={activeRows} underlyingPrice={liveUnderlyingPrice} />
+                : <OptionChainTable pairs={pairs} underlyingPrice={liveUnderlyingPrice} closestStrike={closestStrike} />
             )}
             {!error && !loading && pairs.length > 0 && (
               <div className="chain-bottom-controls">
@@ -1363,6 +1360,7 @@ export default function Home() {
           onOpenHedgedBullCallSpread={() => setView('hedged-bull-call-spread')}
           onOpenConversion={() => setView('conversion')}
           onOpenProtectivePut={() => setView('protective-put')}
+          onOpenLongCall={() => setView('long-call')}
         />
       ) : isStrategyView(view) && allSymbols ? (
         <AllStrategyOpportunities
@@ -1739,14 +1737,22 @@ function StrategiesView({
   onOpenHedgedBullCallSpread,
   onOpenConversion,
   onOpenProtectivePut,
+  onOpenLongCall,
 }: {
   onOpenCoveredCall: () => void;
   onOpenBullCallSpread: () => void;
   onOpenHedgedBullCallSpread: () => void;
   onOpenConversion: () => void;
   onOpenProtectivePut: () => void;
+  onOpenLongCall: () => void;
 }) {
   const strategies = [
+    {
+      name: 'Long Call',
+      tone: 'blue',
+      payoff: 'M 10 56 H 64 L 154 10',
+      onOpen: onOpenLongCall,
+    },
     {
       name: 'Covered Call',
       tone: 'emerald',
@@ -3275,60 +3281,6 @@ function MiniStat({ label, value }: { label: string; value: string }) {
       <p className="text-[10px] text-muted-foreground">{label}</p>
       <p className="mt-1 text-lg font-black">{value}</p>
     </div>
-  );
-}
-
-function ChainOptionChart({ option, spot, assetKind, onClose }: {
-  option: OptionRow;
-  spot: number;
-  assetKind?: UnderlyingOrderBook['assetKind'];
-  onClose: () => void;
-}) {
-  const [side, setSide] = useState<PositionLeg['side']>(option.ask > 0 || !(option.bid > 0) ? 'buy' : 'sell');
-  const premium = side === 'buy' ? option.ask : option.bid;
-  const size = option.contractSize ?? 0;
-  const hasFeeProfile = assetKind !== undefined && assetKind !== 'commodity-etf';
-  const leg: PositionLeg = {
-    id: option.id, kind: option.type, side, ticker: option.ticker, quantity: 1,
-    contractSize: size, strike: option.strikePrice, entryPrice: premium,
-    entryMode: 'auto', market: option.market, entryFee: 0, exerciseFee: 0, manualMark: null,
-  };
-  const entryCashflow = positionLegEntry({}, leg).cashflow / size;
-  const exerciseCost = hasFeeProfile ? positionExerciseCosts({ assetKind }, leg).total / size : 0;
-  const direction = side === 'buy' ? 1 : -1;
-  const intrinsicAtBreakEven = (exerciseCost - entryCashflow) * direction;
-  const strike = option.strikePrice;
-  const breakEven = option.type === 'call' ? strike + intrinsicAtBreakEven : strike - intrinsicAtBreakEven;
-  const controls = (
-    <fieldset className="flex flex-wrap items-center gap-2 border-0 px-4 pb-3" aria-label="سمت معامله">
-      <Button type="button" variant={side === 'buy' ? 'default' : 'outline'} aria-pressed={side === 'buy'} onClick={() => setSide('buy')}>خرید با Ask</Button>
-      <Button type="button" variant={side === 'sell' ? 'default' : 'outline'} aria-pressed={side === 'sell'} onClick={() => setSide('sell')}>فروش با Bid</Button>
-      <span className="text-xs text-muted-foreground">
-        سود و زیان به ازای هر واحد{hasFeeProfile ? '، با هزینه‌های ورود و اعمال' : '، پیش از هزینه‌های اعمال'}
-      </span>
-    </fieldset>
-  );
-  return (
-    <StrategyPayoffChart
-      config={{
-        kind: 'single-option',
-        title: `${side === 'buy' ? 'خرید' : 'فروش'} ${option.type === 'call' ? 'کال' : 'پوت'} · ${normalizePersian(option.ticker)}`,
-        subtitle: `${normalizePersian(option.underlying)} · سررسید ${formatJalaliMaturity(option.maturity, option.maturityJalali)}`,
-        spotPrice: spot,
-        capitalRequired: -entryCashflow,
-        daysToMaturity: option.daysToMaturity,
-        optionType: option.type,
-        side,
-        strike,
-        premium,
-        entryCashflow,
-        exerciseCost,
-        breakEven: intrinsicAtBreakEven > 0 && breakEven >= 0 ? breakEven : null,
-      }}
-      controls={controls}
-      unavailable={!(premium > 0 && size > 0 && strike > 0) ? 'قیمت سرخط یا مشخصات معتبر برای این سمت قرارداد در دسترس نیست.' : undefined}
-      onClose={onClose}
-    />
   );
 }
 

@@ -95,7 +95,7 @@ export function createUpdateServer({ root, updater, services, port = UPDATE_PORT
       reply(error instanceof SyntaxError ? 400 : 500, { error: String(error.message || 'عملیات ناموفق بود.').slice(-6000) });
     }
   });
-  server.requestTimeout = 240000;
+  server.requestTimeout = 330000;
   server.headersTimeout = 10000;
   return server;
 }
@@ -190,14 +190,24 @@ async function main() {
   }
   const response = await fetch(`${base}/launch`, { method: 'POST',
     headers,
-    body: '{}', signal: AbortSignal.timeout(240000) });
+    body: '{}', signal: AbortSignal.timeout(330000) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'اجرای برنامه ناموفق بود.');
   console.log('Option Finder is ready at http://localhost:3000');
   const browser = process.platform === 'win32'
-    ? spawn('cmd.exe', ['/d', '/s', '/c', `start "" "${APP_URL}"`], { windowsHide: true, stdio: 'ignore' })
+    ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; Start-Process '${APP_URL}'`], { windowsHide: true, stdio: 'ignore' })
     : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [APP_URL], { stdio: 'ignore' });
-  browser.once('error', () => {}); browser.unref();
+  await new Promise(resolveBrowser => {
+    let finished = false;
+    const finish = failed => {
+      if (finished) return;
+      finished = true;
+      if (failed) console.error(`Browser did not open automatically. Open ${APP_URL} in your browser.`);
+      resolveBrowser();
+    };
+    browser.once('error', () => finish(true));
+    browser.once('close', code => finish(code !== 0));
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

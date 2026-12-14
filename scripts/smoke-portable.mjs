@@ -38,7 +38,7 @@ export async function smokePortable(app) {
   const log = openSync(logPath, 'w');
   const children = [];
   try {
-    const env = { ...process.env, VINEXT_NO_DEV_LOCK: '1', OPTION_FINDER_MANAGED: '0',
+    const env = { ...process.env, VINEXT_NO_DEV_LOCK: '1', OPTION_FINDER_MANAGED: '0', OPTION_FINDER_LOCAL: '1',
       FINANCIAL_API_URL: `http://127.0.0.1:${backendPort}` };
     for (const [command, args] of [
       [paths.python, ['-m', 'uvicorn', 'financial_service.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', String(backendPort)]],

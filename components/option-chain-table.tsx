@@ -4,24 +4,22 @@ import { GripVertical } from 'lucide-react';
 import type { OptionPair, OptionRow } from '@/domain/market';
 import { formatNumber } from '@/lib/format';
 import { useColumnLayout } from '@/hooks/use-column-layout';
-import { ChainChartCell, ChainHead, OptionCell, QuoteCell, QuoteRatioCell, chainColumnLabels, callChainColumnLabels } from '@/components/option-chain-cells';
+import { ChainHead, OptionCell, QuoteCell, QuoteRatioCell, chainColumnLabels, callChainColumnLabels } from '@/components/option-chain-cells';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 type Field = keyof typeof chainColumnLabels;
-const putColumns = (['chart', 'ticker', 'lastPrice', 'bid', 'bidRatio', 'ask', 'askRatio', 'volume', 'openInterest'] as const)
+const putColumns = (['ticker', 'lastPrice', 'bid', 'bidRatio', 'ask', 'askRatio', 'volume', 'openInterest'] as const)
   .map(id => ({ column: { id }, label: chainColumnLabels[id] }));
-const callColumns = (['openInterest', 'volume', 'bid', 'bidRatio', 'ask', 'askRatio', 'lastPrice', 'ticker', 'chart'] as const)
+const callColumns = (['openInterest', 'volume', 'bid', 'bidRatio', 'ask', 'askRatio', 'lastPrice', 'ticker'] as const)
   .map(id => ({ column: { id }, label: callChainColumnLabels[id] }));
 
-function SideCell({ field, option, underlyingPrice, className, onOpenChart }: {
+function SideCell({ field, option, underlyingPrice, className }: {
   field: Field;
   option?: OptionRow;
   underlyingPrice: number;
   className: string;
-  onOpenChart: (id: string) => void;
 }) {
-  if (field === 'chart') return <ChainChartCell option={option} className={className} onOpen={onOpenChart} />;
   if (field === 'bid' || field === 'ask') return <QuoteCell value={option?.[field]}
     volume={option?.[field === 'bid' ? 'bidVolume' : 'askVolume']} tone={field} className={className} />;
   if (field === 'bidRatio' || field === 'askRatio') {
@@ -31,11 +29,10 @@ function SideCell({ field, option, underlyingPrice, className, onOpenChart }: {
   return <OptionCell option={option} field={field} className={`${field === 'ticker' ? 'symbol-cell' : ''} ${className}`} />;
 }
 
-export function OptionChainTable({ pairs, underlyingPrice, closestStrike, onOpenChart }: {
+export function OptionChainTable({ pairs, underlyingPrice, closestStrike }: {
   pairs: OptionPair[];
   underlyingPrice: number;
   closestStrike: number | null;
-  onOpenChart: (id: string) => void;
 }) {
   const putLayout = useColumnLayout('option-finder:columns:chain:put', putColumns.map(item => item.column.id));
   const callLayout = useColumnLayout('option-finder:columns:chain:call', callColumns.map(item => item.column.id));
@@ -48,7 +45,7 @@ export function OptionChainTable({ pairs, underlyingPrice, closestStrike, onOpen
       <Button variant="ghost" size="sm" onClick={() => { putLayout.reset(); callLayout.reset(); }}>ترتیب اولیه ستون‌ها</Button>
     </div>
     <div id="chain-table-scroll" className="table-scroll chain-table-scroll max-h-[76vh]">
-      <Table className="chain-table min-w-[2100px] text-sm" dir="ltr">
+      <Table className="chain-table min-w-[1800px] text-sm" dir="ltr">
         <TableHeader className="chain-table-head">
           <TableRow className="chain-group-head hover:bg-transparent">
             <TableHead colSpan={putColumns.length} className="h-11 border-b border-amber-200 bg-amber-50/95 text-center text-amber-800">
@@ -79,10 +76,10 @@ export function OptionChainTable({ pairs, underlyingPrice, closestStrike, onOpen
             const putClass = underlyingPrice < pair.strikePrice ? 'put-itm' : '';
             return <TableRow key={pair.strikePrice} className={`chain-row ${isAtm ? 'atm-row' : ''}`}>
               {orderedPuts.map(({ column }) => <SideCell key={`put.${column.id}`} field={column.id} option={pair.put}
-                underlyingPrice={underlyingPrice} className={putClass} onOpenChart={onOpenChart} />)}
+                underlyingPrice={underlyingPrice} className={putClass} />)}
               <TableCell className="strike-cell">{isAtm && <span className="atm-badge">ATM</span>}<span>{formatNumber(pair.strikePrice)}</span></TableCell>
               {orderedCalls.map(({ column }) => <SideCell key={`call.${column.id}`} field={column.id} option={pair.call}
-                underlyingPrice={underlyingPrice} className={callClass} onOpenChart={onOpenChart} />)}
+                underlyingPrice={underlyingPrice} className={callClass} />)}
             </TableRow>;
           })}
         </TableBody>

@@ -34,14 +34,17 @@ export function createAppServices(root, logFd) {
     const command = name === 'backend' ? python : process.execPath;
     const args = name === 'backend'
       ? ['-m', 'uvicorn', 'financial_service.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000', '--reload', '--reload-dir', 'backend', '--no-access-log']
-      : [cli, 'dev', '--port', '3000'];
+      : [cli, 'dev', '--hostname', '127.0.0.1', '--port', '3000'];
     const child = spawn(command, args, { cwd: root, windowsHide: true, shell: false,
       env: { ...process.env, VINEXT_NO_DEV_LOCK: '0', OPTION_FINDER_MANAGED: '1' }, stdio: ['ignore', logFd, logFd] });
     children.set(name, child);
     let launchError;
     child.once('error', error => { launchError = error; });
     child.once('exit', () => { if (children.get(name) === child) children.delete(name); });
-    for (let i = 0; i < 90; i++) {
+    // A cold Vite cache can take several minutes on the first launch.
+    // Use elapsed time rather than multiplying retries by request timeouts.
+    const deadline = Date.now() + (name === 'frontend' ? 240000 : 60000);
+    for (; Date.now() < deadline;) {
       if (launchError || child.exitCode !== null || child.signalCode !== null) {
         if (children.get(name) === child) children.delete(name);
         throw new Error(`اجرای ${name === 'backend' ? 'سرویس مالی' : 'داشبورد'} ناموفق بود. فایل گزارش اجرای محلی را بررسی کن.`);

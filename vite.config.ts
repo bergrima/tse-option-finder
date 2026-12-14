@@ -45,7 +45,13 @@ export default defineConfig(async () => {
   process.env.MINIFLARE_REGISTRY_PATH ??= '.wrangler/registry';
 
   // Wrangler snapshots its log path while the Cloudflare plugin is imported.
-  const { cloudflare } = await import('@cloudflare/vite-plugin');
+  // The desktop dashboard needs no Cloudflare bindings. Use vinext's Node
+  // server locally so startup does not wait on a separate workerd runtime.
+  const localDesktop = process.env.OPTION_FINDER_MANAGED === '1' || process.env.OPTION_FINDER_LOCAL === '1';
+  const cloudflarePlugins = localDesktop ? [] : [(await import('@cloudflare/vite-plugin')).cloudflare({
+    viteEnvironment: { name: 'rsc', childEnvironments: ['ssr'] },
+    config: localBindingConfig,
+  })];
 
   return {
     css: { postcss: { plugins: [tailwindcss()] } },
@@ -56,10 +62,7 @@ export default defineConfig(async () => {
     plugins: [
       vinext(),
       sites(),
-      cloudflare({
-        viteEnvironment: { name: 'rsc', childEnvironments: ['ssr'] },
-        config: localBindingConfig,
-      }),
+      ...cloudflarePlugins,
     ],
   };
 });

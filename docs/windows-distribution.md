@@ -12,6 +12,8 @@ ZIP نسخهٔ آماده را از Releases بگیر، کامل Extract کن و
 
 ## روش فنی
 
+اجرای محلی با سرور Node خود vinext انجام می‌شود و به راه‌اندازی موتور Cloudflare/workerd نیاز ندارد. تنظیمات Cloudflare برای ساخت و میزبانی وب همچنان فعال‌اند.
+
 - `runtime-manifest.json` نسخه، نشانی HTTPS و هش Node، Python standalone، MinGit و pnpm را مشخص می‌کند.
 - `scripts/bootstrap-windows.ps1` با PowerShell موجود ویندوز کار می‌کند؛ پیش از اجرای ابزار دریافتی، SHA256 یا SHA512 آن بررسی می‌شود. ابزارها در `.runtime/` و زیرپوشهٔ نسخهٔ خودشان نگهداری می‌شوند.
 - Python مستقل است و اجرای آن به مسیر Python نصب‌شده روی سازنده وابسته نیست. سرویس مالی با `python -m uvicorn` اجرا می‌شود تا به مسیر مطلق launcherهای تولیدشدهٔ pip وابسته نباشد.
