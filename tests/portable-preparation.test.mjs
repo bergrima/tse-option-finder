@@ -85,7 +85,7 @@ test('an unchanged source ZIP gains update metadata without rewriting source; mo
 
 test('portable packaging excludes local credentials, runtime caches and personal backup files', () => {
   for (const path of ['.env.local', '.env.production', 'private.pem', '.git/config', '.runtime/cache.json', 'backend/.venv/pyvenv.cfg', 'outputs/report.json', 'positions-backup.json']) assert.equal(sourceFileAllowed(path), false, path);
-  for (const path of ['Start.cmd', 'runtime-manifest.json', 'scripts/bootstrap-windows.ps1', 'backend/requirements.txt', '.env.example', 'public/favicon.svg']) assert.equal(sourceFileAllowed(path), true, path);
+  for (const path of ['Start.cmd', 'Update.cmd', 'components.json', 'runtime-manifest.json', 'scripts/bootstrap-windows.ps1', 'backend/requirements.txt', '.env.example', 'public/favicon.svg']) assert.equal(sourceFileAllowed(path), true, path);
 });
 
 test('relocated pnpm metadata is repaired without deleting installed package files', async t => {

@@ -12,7 +12,7 @@ export function sourceFileAllowed(path) {
   if (/\.(pem|key|p12|pfx)$/i.test(path)) return false;
   const directories = ['app/', 'components/', 'lib/', 'hooks/', 'domain/', 'scripts/', 'public/', 'tests/', 'docs/', 'chrome-extension/', '.github/', 'backend/financial_service/', 'backend/tests/'];
   if (directories.some(directory => path.startsWith(directory))) return /\.(tsx?|m?js|cjs|json|css|py|md|cmd|ps1|yml|yaml|svg|html|txt|png|jpe?g|gif|webp|ico|woff2?|ttf)$/.test(path);
-  return new Set(['Start.cmd', 'Update.cmd', 'run-windows.cmd', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'runtime-manifest.json', 'package.json',
+  return new Set(['Start.cmd', 'Update.cmd', 'run-windows.cmd', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'runtime-manifest.json', 'package.json', 'components.json',
     'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vite.config.ts', '.gitignore', '.gitattributes', '.oxlintrc.json', '.oxfmtrc.json', '.openai/hosting.json', 'backend/requirements.txt']).has(path);
 }
 
