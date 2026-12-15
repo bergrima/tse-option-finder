@@ -26,7 +26,7 @@ export async function buildPortable({ source = root, output = join(root, 'output
   await mkdir(app, { recursive: true });
   async function command(executable, args, cwd = source, timeout = 1200000) {
     const result = await runCommand(executable, args, { cwd, timeout, env: { CI: 'true' } });
-    if (result.code !== 0) throw new Error((result.stderr || result.stdout || 'Portable build failed.').slice(-8000));
+    if (result.code !== 0) throw new Error(`${result.stdout}\n${result.stderr}`.trim().slice(-200000) || 'Portable build failed.');
     if (result.stdout && !args.includes('-z')) console.log(result.stdout.slice(-2000));
     return result.stdout;
   }
