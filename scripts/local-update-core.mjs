@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile, unlink, access } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pythonExecutable, repairPortableModuleMetadata, portablePnpmArguments } from './runtime-paths.mjs';
 
@@ -98,7 +98,12 @@ export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runC
     let actualRoot;
     try { actualRoot = (await git(['rev-parse', '--show-toplevel'])).stdout; }
     catch { throw new Error('نسخهٔ محلی باید یک مخزن Git معتبر باشد؛ نصب Git و پوشهٔ اجرای پروژه را بررسی کن.'); }
-    const normalize = value => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value);
+    // Git expands Windows 8.3 paths (e.g. RUNNER~1) to long names. Compare
+    // physical paths so valid installs are not mistaken for another repo.
+    const normalize = value => {
+      const actual = realpathSync.native(resolve(value));
+      return process.platform === 'win32' ? actual.toLowerCase() : actual;
+    };
     if (normalize(actualRoot) !== normalize(root)) throw new Error('پوشهٔ اجرا، ریشهٔ مخزن پروژه نیست.');
     const remote = (await git(['remote', 'get-url', 'origin'])).stdout;
     const allowed = repository === UPDATE_REPOSITORY
