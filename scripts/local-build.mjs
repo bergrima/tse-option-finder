@@ -41,13 +41,17 @@ async function outputSignature(root) {
   return hash.digest('hex');
 }
 
+export async function isLocalBuildCurrent(root) {
+  try {
+    const saved = JSON.parse(await readFile(join(root, '.local-build.json'), 'utf8'));
+    return saved.schema === 1 && saved.signature === await localSourceSignature(root) && saved.output === await outputSignature(root);
+  } catch { return false; }
+}
+
 export async function ensureLocalBuild(root, { run = runCommand, log = console.log } = {}) {
   const signature = await localSourceSignature(root);
   const marker = join(root, '.local-build.json');
-  try {
-    const saved = JSON.parse(await readFile(marker, 'utf8'));
-    if (saved.schema === 1 && saved.signature === signature && saved.output === await outputSignature(root)) return false;
-  } catch { /* Missing or replaced generated output needs a fresh build. */ }
+  if (await isLocalBuildCurrent(root)) return false;
   log('Preparing the dashboard for fast startup. This is only needed after code changes...');
   const result = await run(process.execPath, [join(root, 'node_modules', 'vinext', 'dist', 'cli.js'), 'build'], {
     cwd: root, timeout: 240000,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, rm, unlink } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
-import { ensureLocalBuild } from '../scripts/local-build.mjs';
+import { ensureLocalBuild, isLocalBuildCurrent } from '../scripts/local-build.mjs';
 
 test('local startup reuses its build and rebuilds after source changes or replaced output', async t => {
   const outputs = resolve('outputs');
@@ -25,9 +25,11 @@ test('local startup reuses its build and rebuilds after source changes or replac
   };
   const options = { run, log: () => {} };
   assert.equal(await ensureLocalBuild(root, options), true);
+  assert.equal(await isLocalBuildCurrent(root), true);
   assert.equal(await ensureLocalBuild(root, options), false);
   assert.equal(builds, 1);
   await writeFile(join(root, 'app/page.tsx'), 'changed');
+  assert.equal(await isLocalBuildCurrent(root), false);
   assert.equal(await ensureLocalBuild(root, options), true);
   await writeFile(join(root, 'dist/server/index.js'), 'another build');
   assert.equal(await ensureLocalBuild(root, options), true);

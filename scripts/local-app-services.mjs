@@ -5,7 +5,7 @@ import { writeSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { stopOwnedChild } from './local-update-core.mjs';
 import { pythonExecutable } from './runtime-paths.mjs';
-import { ensureLocalBuild } from './local-build.mjs';
+import { ensureLocalBuild, isLocalBuildCurrent } from './local-build.mjs';
 
 const delay = ms => new Promise(resolveDelay => setTimeout(resolveDelay, ms));
 async function portOpen(host, port) {
@@ -64,7 +64,7 @@ export function createAppServices(root, logFd) {
   async function launch() {
     for (const name of ['backend', 'frontend']) {
       if (children.has(name)) {
-        if (await ready(name).catch(() => false)) continue;
+        if (await ready(name).catch(() => false) && (name === 'backend' || await isLocalBuildCurrent(root))) continue;
         await stopOwnedChild(children.get(name));
         children.delete(name);
       }
