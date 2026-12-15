@@ -67,6 +67,18 @@ test('one-click flow recognizes current, then fast-forwards to the checked versi
   assert.deepEqual(f.lifecycle(), { pauses: 1, resumes: 1 });
 });
 
+test('recovery update installs a checked revision without launching services', async t => {
+  const f = await fixture(t);
+  const latest = await f.publish();
+  const updater = f.updater();
+  await updater.check();
+  await updater.install(latest, { resume: false });
+  assert.equal(updater.getState().phase, 'updated');
+  assert.equal(updater.getState().restartRequired, true);
+  assert.equal(await f.git(f.local, ['rev-parse', 'HEAD']), latest);
+  assert.deepEqual(f.lifecycle(), { pauses: 1, resumes: 0 });
+});
+
 test('uncommitted edits and untracked files block installation without stashing or overwriting them', async t => {
   const f = await fixture(t);
   await f.publish();

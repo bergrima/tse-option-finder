@@ -12,7 +12,7 @@ export function sourceFileAllowed(path) {
   if (/\.(pem|key|p12|pfx)$/i.test(path)) return false;
   const directories = ['app/', 'components/', 'lib/', 'hooks/', 'domain/', 'scripts/', 'public/', 'tests/', 'docs/', 'chrome-extension/', '.github/', 'backend/financial_service/', 'backend/tests/'];
   if (directories.some(directory => path.startsWith(directory))) return /\.(tsx?|m?js|cjs|json|css|py|md|cmd|ps1|yml|yaml|svg|html|txt|png|jpe?g|gif|webp|ico|woff2?|ttf)$/.test(path);
-  return new Set(['Start.cmd', 'run-windows.cmd', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'runtime-manifest.json', 'package.json',
+  return new Set(['Start.cmd', 'Update.cmd', 'run-windows.cmd', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'runtime-manifest.json', 'package.json',
     'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vite.config.ts', '.gitignore', '.gitattributes', '.oxlintrc.json', '.oxfmtrc.json', '.openai/hosting.json', 'backend/requirements.txt']).has(path);
 }
 
@@ -46,7 +46,9 @@ export async function buildPortable({ source = root, output = join(root, 'output
   await command('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(app, 'scripts', 'bootstrap-windows.ps1'), '-Root', app, '-PrepareOnly', '-SkipGit']);
   configurePortableEnvironment(app);
   const paths = portablePaths(app);
+  await command(paths.node, portablePnpmArguments(app, ['test:frontend']), app);
   await command(paths.node, portablePnpmArguments(app, ['build']), app);
+  await command(paths.node, [join(app, 'scripts', 'local-build.mjs')], app);
   await command(paths.python, ['-m', 'unittest', 'discover', '-s', 'backend/tests', '-t', 'backend'], app);
   // Create only public, shallow Git metadata. Never copy this workspace's
   // .git/config, credentials, hooks, reflog or local-only Git objects.

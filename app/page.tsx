@@ -1343,7 +1343,7 @@ export default function Home() {
               </div>
             ) : (
               view === 'long-call'
-                ? <LongCallTable rows={activeRows} underlyingPrice={liveUnderlyingPrice} />
+                ? <LongCallTable key={`${selectedUnderlying}:${selectedMaturity}`} rows={activeRows} underlyingPrice={liveUnderlyingPrice} />
                 : <OptionChainTable pairs={pairs} underlyingPrice={liveUnderlyingPrice} closestStrike={closestStrike} />
             )}
             {!error && !loading && pairs.length > 0 && (

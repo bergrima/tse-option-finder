@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createConnection } from 'node:net';
-import { readFile, unlink, access } from 'node:fs/promises';
+import { readFile, unlink, access, writeFile } from 'node:fs/promises';
+import { writeSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { stopOwnedChild } from './local-update-core.mjs';
 import { pythonExecutable } from './runtime-paths.mjs';
+import { ensureLocalBuild } from './local-build.mjs';
 
 const delay = ms => new Promise(resolveDelay => setTimeout(resolveDelay, ms));
 async function portOpen(host, port) {
@@ -28,15 +30,16 @@ export function createAppServices(root, logFd) {
   const paused = new Set();
   let legacy = false;
   async function start(name) {
+    if (name === 'frontend') await ensureLocalBuild(root, { log: message => writeSync(logFd, `${message}\n`) });
     const python = pythonExecutable(root);
     const cli = join(root, 'node_modules', 'vinext', 'dist', 'cli.js');
     await access(name === 'backend' ? python : cli);
     const command = name === 'backend' ? python : process.execPath;
     const args = name === 'backend'
-      ? ['-m', 'uvicorn', 'financial_service.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000', '--reload', '--reload-dir', 'backend', '--no-access-log']
-      : [cli, 'dev', '--hostname', '127.0.0.1', '--port', '3000'];
+      ? ['-m', 'uvicorn', 'financial_service.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000', '--no-access-log']
+      : [cli, 'start', '--hostname', '127.0.0.1', '--port', '3000'];
     const child = spawn(command, args, { cwd: root, windowsHide: true, shell: false,
-      env: { ...process.env, VINEXT_NO_DEV_LOCK: '0', OPTION_FINDER_MANAGED: '1' }, stdio: ['ignore', logFd, logFd] });
+      env: { ...process.env, NODE_ENV: 'production', OPTION_FINDER_MANAGED: '1' }, stdio: ['ignore', logFd, logFd] });
     children.set(name, child);
     let launchError;
     child.once('error', error => { launchError = error; });
@@ -49,7 +52,10 @@ export function createAppServices(root, logFd) {
         if (children.get(name) === child) children.delete(name);
         throw new Error(`اجرای ${name === 'backend' ? 'سرویس مالی' : 'داشبورد'} ناموفق بود. فایل گزارش اجرای محلی را بررسی کن.`);
       }
-      if (await ready(name).catch(() => false)) return;
+      if (await ready(name).catch(() => false)) {
+        if (name === 'frontend') await writeFile(join(root, '.option-finder-updater', 'frontend.json'), JSON.stringify({ cwd: root, port: 3000, pid: child.pid }));
+        return;
+      }
       await delay(1000);
     }
     await stopOwnedChild(child);
@@ -57,13 +63,19 @@ export function createAppServices(root, logFd) {
   }
   async function launch() {
     for (const name of ['backend', 'frontend']) {
-      if (children.has(name)) continue;
+      if (children.has(name)) {
+        if (await ready(name).catch(() => false)) continue;
+        await stopOwnedChild(children.get(name));
+        children.delete(name);
+      }
       const running = name === 'backend' ? await portOpen('127.0.0.1', 8000)
         : await portOpen('127.0.0.1', 3000) || await portOpen('::1', 3000);
       if (running) {
         if (!await ready(name).catch(() => false)) throw new Error(`پورت ${name === 'backend' ? '8000' : '3000'} در اختیار سرویس دیگری است.`);
         if (name === 'frontend') {
-          const lock = JSON.parse(await readFile(join(root, '.vinext', 'dev', 'lock.json'), 'utf8'));
+          let lock;
+          try { lock = JSON.parse(await readFile(join(root, '.option-finder-updater', 'frontend.json'), 'utf8')); }
+          catch { lock = JSON.parse(await readFile(join(root, '.vinext', 'dev', 'lock.json'), 'utf8')); }
           const normalize = value => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value);
           if (!lock.cwd || normalize(lock.cwd) !== normalize(root) || lock.port !== 3000) {
             throw new Error('داشبورد بازشده متعلق به این پوشه نیست؛ اجرای قبلی را ببند.');

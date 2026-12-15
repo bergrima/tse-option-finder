@@ -1,23 +1,45 @@
 'use client';
 
-import { GripVertical } from 'lucide-react';
+import { useState } from 'react';
+import { Activity, GripVertical } from 'lucide-react';
 import type { OptionRow } from '@/domain/market';
 import { useColumnLayout } from '@/hooks/use-column-layout';
 import { longCallMetrics } from '@/lib/long-call';
-import { formatNumber, formatSignedPercent } from '@/lib/format';
+import { formatNumber, formatSignedPercent, normalizePersian } from '@/lib/format';
+import { formatJalaliMaturity } from '@/lib/strike-reach';
+import { StrategyPayoffChart } from '@/components/strategy-payoff-chart';
 import { ChainHead, OptionCell, QuoteCell, QuoteRatioCell, callChainColumnLabels } from '@/components/option-chain-cells';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 
-const labels = { ...callChainColumnLabels, strike: 'قیمت اعمال', breakEven: 'قیمت سربه‌سر', distance: 'فاصله تا سربه‌سر' };
-const columns = (['ticker', 'strike', 'lastPrice', 'bid', 'bidRatio', 'ask', 'askRatio', 'breakEven', 'distance', 'volume', 'openInterest'] as const)
+const labels = { ...callChainColumnLabels, chart: 'چارت', strike: 'قیمت اعمال', breakEven: 'قیمت سربه‌سر', distance: 'فاصله تا سربه‌سر' };
+const columns = (['chart', 'ticker', 'strike', 'lastPrice', 'bid', 'bidRatio', 'ask', 'askRatio', 'breakEven', 'distance', 'volume', 'openInterest'] as const)
   .map(id => ({ column: { id }, label: labels[id] }));
 
 export function LongCallTable({ rows, underlyingPrice }: { rows: OptionRow[]; underlyingPrice: number }) {
+  const [chartId, setChartId] = useState<string | null>(null);
   const layout = useColumnLayout('option-finder:columns:long-call', columns.map(item => item.column.id));
   const ordered = layout.sort(columns);
   const calls = rows.filter(row => row.type === 'call').sort((a, b) => a.strikePrice - b.strikePrice || a.ticker.localeCompare(b.ticker));
+  const selected = calls.find(option => option.id === chartId);
+  const selectedMetrics = selected && longCallMetrics(selected.strikePrice, selected.ask, underlyingPrice);
   return <>
+    {selected && selectedMetrics &&
+      <StrategyPayoffChart
+        config={{
+          kind: 'single-option', optionType: 'call', side: 'buy',
+          title: `Long Call · ${normalizePersian(selected.ticker)}`,
+          subtitle: `${normalizePersian(selected.underlying)} · سررسید ${formatJalaliMaturity(selected.maturity, selected.maturityJalali)} · سود و زیان به ازای هر واحد، بدون کارمزد`,
+          spotPrice: underlyingPrice, daysToMaturity: selected.daysToMaturity,
+          strike: selected.strikePrice, premium: selected.ask,
+          capitalRequired: selected.ask, entryCashflow: -selected.ask, exerciseCost: 0,
+          breakEven: Number.isFinite(selectedMetrics.breakEven) ? selectedMetrics.breakEven : null,
+        }}
+        unavailable={!Number.isFinite(selectedMetrics.breakEven) || !Number.isFinite(underlyingPrice) || underlyingPrice <= 0
+          ? 'قیمت Ask یا قیمت دارایی پایه معتبر برای نمایش چارت در دسترس نیست.' : undefined}
+        onClose={() => setChartId(null)}
+      />
+    }
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs text-muted-foreground" dir="rtl">
       <span>ستون‌ها را برای جابه‌جایی بکش؛ ترتیب انتخابی ذخیره می‌شود.</span>
       <Button variant="ghost" size="sm" onClick={layout.reset}>ترتیب اولیه ستون‌ها</Button>
@@ -35,6 +57,12 @@ export function LongCallTable({ rows, underlyingPrice }: { rows: OptionRow[]; un
           const className = underlyingPrice > option.strikePrice ? 'call-itm' : '';
           return <TableRow key={option.id} className="chain-row">{ordered.map(({ column }) => {
             const field = column.id;
+            if (field === 'chart') return <TableCell key={field} className={`px-2 text-center ${className}`}>
+              <button type="button" className="chart-button chart-button-blue" aria-label={`نمودار سود و زیان ${normalizePersian(option.ticker)}`}
+                aria-pressed={chartId === option.id} onClick={() => setChartId(option.id)}>
+                <Activity aria-hidden="true" /><span>چارت</span>
+              </button>
+            </TableCell>;
             if (field === 'bid' || field === 'ask') return <QuoteCell key={field} value={option[field]} volume={option[field === 'bid' ? 'bidVolume' : 'askVolume']} tone={field} className={className} />;
             if (field === 'bidRatio' || field === 'askRatio') {
               const tone = field === 'bidRatio' ? 'bid' : 'ask';

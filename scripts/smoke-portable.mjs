@@ -42,7 +42,7 @@ export async function smokePortable(app) {
       FINANCIAL_API_URL: `http://127.0.0.1:${backendPort}` };
     for (const [command, args] of [
       [paths.python, ['-m', 'uvicorn', 'financial_service.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', String(backendPort)]],
-      [paths.node, [join(app, 'node_modules', 'vinext', 'dist', 'cli.js'), 'dev', '--hostname', '127.0.0.1', '--port', String(frontendPort)]],
+      [paths.node, [join(app, 'node_modules', 'vinext', 'dist', 'cli.js'), 'start', '--hostname', '127.0.0.1', '--port', String(frontendPort)]],
     ]) {
       const child = spawn(command, args, { cwd: app, env, windowsHide: true, stdio: ['ignore', log, log] });
       await new Promise((resolveSpawn, reject) => { child.once('spawn', resolveSpawn); child.once('error', reject); });

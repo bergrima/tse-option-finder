@@ -15,9 +15,38 @@ const ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000']);
 const APP_URL = 'http://localhost:3000';
 const rootDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const projectIdentity = root => createHash('sha256').update(process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root)).digest('hex');
+export async function updateWithoutDashboard({ base, headers, request = fetch, sleep = ms => new Promise(resolveWait => setTimeout(resolveWait, ms)), log = console.log }) {
+  async function call(path, body) {
+    const response = await request(`${base}${path}`, { headers, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10000) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'ارتباط با سرویس آپدیت ناموفق بود.');
+    return result;
+  }
+  async function wait() {
+    let previous = '';
+    const deadline = Date.now() + 1800000;
+    while (Date.now() < deadline) {
+      const state = await call('/status');
+      if (state.message !== previous) { log(state.message); previous = state.message; }
+      if (!state.busy) return state;
+      await sleep(1000);
+    }
+    throw new Error('عملیات آپدیت هنوز تمام نشده است؛ گزارش اجرا را بررسی کن.');
+  }
+  await wait();
+  await call('/check', {});
+  let state = await wait();
+  if (state.phase === 'available') {
+    await call('/install', { target: state.latest, launchAfterUpdate: false });
+    state = await wait();
+  }
+  if (!['current', 'updated'].includes(state.phase)) throw new Error(state.message || 'آپدیت کامل نشد.');
+  log('Update complete. The dashboard was not opened. Run Start.cmd when ready.');
+  return state;
+}
 async function helperBuild(root) {
   const hash = createHash('sha256');
-  for (const name of ['local-update-server.mjs', 'local-update-core.mjs', 'local-app-services.mjs', 'runtime-paths.mjs']) hash.update(await readFile(join(root, 'scripts', name)));
+  for (const name of ['local-update-server.mjs', 'local-update-core.mjs', 'local-app-services.mjs', 'local-build.mjs', 'runtime-paths.mjs']) hash.update(await readFile(join(root, 'scripts', name)));
   hash.update(await readFile(join(root, 'runtime-manifest.json')));
   return hash.digest('hex');
 }
@@ -87,7 +116,7 @@ export function createUpdateServer({ root, updater, services, port = UPDATE_PORT
           if (typeof body.target !== 'string' || !/^[a-f0-9]{40,64}$/.test(body.target)) {
             reply(400, { error: 'شناسهٔ نسخهٔ بررسی‌شده معتبر نیست.' }); return;
           }
-          void updater.install(body.target);
+          void updater.install(body.target, { resume: body.launchAfterUpdate !== false });
         }
         reply(202, snapshot());
       }
@@ -159,13 +188,21 @@ async function main() {
     console.log(`Option Finder local updater listening on 127.0.0.1:${UPDATE_PORT}`);
     return;
   }
-  if (mode !== '--ensure' && mode !== '--launch') throw new Error('گزینهٔ اجرا معتبر نیست.');
+  if (!['--ensure', '--launch', '--update-only'].includes(mode)) throw new Error('گزینهٔ اجرا معتبر نیست.');
+  if (mode === '--update-only' && !await access(join(rootDirectory, '.git')).then(() => true, () => false)) {
+    const { adoptArchiveRepository } = await import('./prepare-local.mjs');
+    await adoptArchiveRepository(rootDirectory);
+  }
   await ensureHelper(rootDirectory);
   if (mode === '--ensure') return;
   const base = `http://127.0.0.1:${UPDATE_PORT}`;
   const origin = 'http://localhost:3000';
   const session = await (await fetch(`${base}/session`, { headers: { Origin: origin } })).json();
   const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Option-Finder-Token': session.token };
+  if (mode === '--update-only') {
+    await updateWithoutDashboard({ base, headers });
+    return;
+  }
   // An interrupted install can leave the app unable to start. Complete that
   // previously authorized install before trying to launch its services.
   const pending = await access(join(rootDirectory, UPDATE_DIRECTORY, 'pending.json')).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
@@ -199,9 +236,11 @@ async function main() {
     : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [APP_URL], { stdio: 'ignore' });
   await new Promise(resolveBrowser => {
     let finished = false;
+    const timer = setTimeout(() => { browser.unref(); finish(false); }, 3000);
     const finish = failed => {
       if (finished) return;
       finished = true;
+      clearTimeout(timer);
       if (failed) console.error(`Browser did not open automatically. Open ${APP_URL} in your browser.`);
       resolveBrowser();
     };

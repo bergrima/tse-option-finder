@@ -47,14 +47,24 @@ export function runCommand(command, args, { cwd, timeout = 120000, env = {} } = 
     let stdout = '';
     let stderr = '';
     let expired = false;
+    let completed = false;
+    let drainTimer;
+    const finish = code => {
+      if (completed) return;
+      completed = true;
+      clearTimeout(timer); clearTimeout(drainTimer);
+      child.stdout.destroy(); child.stderr.destroy();
+      resolveResult({ code: expired ? -1 : code, stdout: stdout.trim(), stderr: stderr.trim() });
+    };
     child.stdout.on('data', chunk => { stdout = (stdout + chunk).slice(-200000); });
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-200000); });
     const timer = setTimeout(() => { expired = true; void stopOwnedChild(child).catch(() => child.kill()); }, timeout);
-    child.once('error', error => { clearTimeout(timer); reject(error); });
-    child.once('close', code => {
-      clearTimeout(timer);
-      resolveResult({ code: expired ? -1 : code, stdout: stdout.trim(), stderr: stderr.trim() });
-    });
+    child.once('error', error => { completed = true; clearTimeout(timer); clearTimeout(drainTimer); reject(error); });
+    // On Windows a detached descendant can keep inherited pipes open after
+    // its launcher exits. Drain pending output, then finish without waiting
+    // for the descendant or terminating it.
+    child.once('exit', code => { clearTimeout(timer); drainTimer = setTimeout(() => finish(code), 750); });
+    child.once('close', finish);
   });
 }
 
@@ -189,7 +199,7 @@ export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runC
       publish({ phase: 'available', message: pending ? 'نصب قبلی کامل نشده است؛ آمادهٔ تکمیل نصب.' : 'نسخهٔ جدید پیدا شد؛ آمادهٔ نصب.' });
     });
   }
-  function install(expectedRevision) {
+  function install(expectedRevision, { resume = true } = {}) {
     if (!checked || expectedRevision !== checked.latest || state.phase !== 'available') {
       throw new Error('ابتدا نسخهٔ جدید را از گیت‌هاب بررسی کن.');
     }
@@ -220,10 +230,10 @@ export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runC
         await ensureRepository();
         if (await sha('HEAD') !== selected.latest) throw new Error('نسخهٔ پروژه هنگام نصب تغییر کرد؛ تغییرات محلی حفظ شده‌اند.');
         step('راه‌اندازی برنامه با نسخهٔ جدید…');
-        const resumed = await lifecycle.resume(); paused = false;
+        const resumed = resume ? await lifecycle.resume() : { restartRequired: true }; paused = false;
         await unlink(journalPath);
         checked = null;
-        const helperChanged = changes.some(path => path.startsWith('scripts/local-update-') || ['scripts/local-app-services.mjs', 'scripts/runtime-paths.mjs', 'runtime-manifest.json'].includes(path));
+        const helperChanged = changes.some(path => path.startsWith('scripts/local-update-') || ['scripts/local-app-services.mjs', 'scripts/local-build.mjs', 'scripts/runtime-paths.mjs', 'runtime-manifest.json'].includes(path));
         const restartRequired = !!resumed.restartRequired || helperChanged;
         publish({ phase: 'updated', current: selected.latest, restartRequired,
           message: restartRequired ? 'نسخه نصب شد. برای فعال‌شدن کامل، پنجرهٔ اجرای قبلی را ببند و run-windows.cmd را دوباره اجرا کن.' : 'نسخهٔ جدید نصب و برنامه دوباره راه‌اندازی شد.' });

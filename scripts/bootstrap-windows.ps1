@@ -1,4 +1,4 @@
-param([string]$Root = (Split-Path -Parent $PSScriptRoot), [switch]$PrepareOnly, [switch]$SkipGit, [switch]$CheckOnly)
+param([string]$Root = (Split-Path -Parent $PSScriptRoot), [switch]$PrepareOnly, [switch]$SkipGit, [switch]$CheckOnly, [switch]$UpdateOnly)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Root = [IO.Path]::GetFullPath($Root)
@@ -6,7 +6,7 @@ $runtimeRoot = Join-Path $Root '.runtime'
 function Find-ExistingInstallation {
     $python = Join-Path $Root 'backend\.venv\Scripts\python.exe'
     $cli = Join-Path $Root 'node_modules\vinext\dist\cli.js'
-    if (-not (Test-Path -LiteralPath $python) -or -not (Test-Path -LiteralPath $cli)) { return $null }
+    if (-not (Test-Path -LiteralPath $python) -or (-not $UpdateOnly -and -not (Test-Path -LiteralPath $cli))) { return $null }
     $nodes = @()
     $command = Get-Command node.exe -ErrorAction SilentlyContinue
     if ($command) { $nodes += $command.Source }
@@ -69,8 +69,12 @@ try {
         $env:OPTION_FINDER_PYTHON = $existing.Python
         $pnpmFallback = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\fallback'
         if (Test-Path -LiteralPath (Join-Path $pnpmFallback 'pnpm.cmd')) { $env:PATH = $pnpmFallback + ';' + $env:PATH }
-        & $existing.Node (Join-Path $Root 'scripts\local-update-server.mjs') --launch
-        if ($LASTEXITCODE -ne 0) { throw 'The dashboard could not start. Check .option-finder-updater\service.log.' }
+        $mode = if ($UpdateOnly) { '--update-only' } else { '--launch' }
+        & $existing.Node (Join-Path $Root 'scripts\local-update-server.mjs') $mode
+        if ($LASTEXITCODE -ne 0) {
+            if ($UpdateOnly) { throw 'Update failed. Review the message above; local changes were preserved.' }
+            throw 'The dashboard could not start. Check .option-finder-updater\service.log.'
+        }
         exit 0
     }
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'Option Finder needs 64-bit Windows 10 or 11.' }
@@ -136,6 +140,13 @@ try {
     }
     $nodeRuntime = $manifest.runtimes | Where-Object { $_.key -eq 'node' }
     $node = Join-Path (Join-Path $runtimeRoot $nodeRuntime.directory) $nodeRuntime.executable
+    # Recovery updates must work even when the current UI cannot typecheck
+    # or its libraries are missing. Fetch and repair before preparing the UI.
+    if ($UpdateOnly) {
+        & $node (Join-Path $Root 'scripts\local-update-server.mjs') --update-only
+        if ($LASTEXITCODE -ne 0) { throw 'Update failed. Your local files were kept; review the message above.' }
+        exit 0
+    }
     $arguments = @((Join-Path $Root 'scripts\prepare-local.mjs'))
     if ($SkipGit) { $arguments += '--skip-git' }
     & $node @arguments
