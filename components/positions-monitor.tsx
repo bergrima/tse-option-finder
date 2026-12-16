@@ -1,5 +1,7 @@
 'use client';
 
+import { DashboardInputs, DashboardSummary, DashboardResultsHeading } from '@/components/dashboard-layout';
+
 import { parseNumericInput as parseNumber } from '@/lib/format';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { BriefcaseBusiness, History, LogOut, Pencil, Plus, Save, Trash2, X } from 'lucide-react';
@@ -23,12 +25,12 @@ import {
   type ClosedPosition, type NewPositionStrategy, type OptionPosition, type PositionAssetKind, type PositionCollateral, type PositionExit, type PositionLeg,
 } from '@/lib/positions';
 
-const fmt = (value: number | null) => value === null || Number.isNaN(value) ? '—' : !Number.isFinite(value) ? 'نامحدود' : new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 }).format(value);
-const pct = (value: number | null, maximumFractionDigits = 2) => value === null ? '—' : `${new Intl.NumberFormat('fa-IR', { maximumFractionDigits }).format(value)}٪`;
+const fmt = (value: number | null) => value === null || Number.isNaN(value) ? '—' : !Number.isFinite(value) ? 'نامحدود' : new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(value);
+const pct = (value: number | null, maximumFractionDigits = 2) => value === null ? '—' : `${new Intl.NumberFormat('en-US', { maximumFractionDigits }).format(value)}٪`;
 const tone = (value: number | null) => value === null || value === 0 ? '' : value > 0 ? 'position-profit' : 'position-loss';
 const kindLabel = { stock: 'سهم / واحد صندوق', call: 'کال', put: 'پوت' };
 const normalize = normalizeSymbol;
-const feePercent = (rate: number) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 3 }).format(rate * 100);
+const feePercent = (rate: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 }).format(rate * 100);
 function optionEntryFee(leg: PositionLeg, market: 'بورس' | 'فرابورس') {
   const rates = POSITION_FEES.option;
   const rate = market === 'بورس'
@@ -36,7 +38,7 @@ function optionEntryFee(leg: PositionLeg, market: 'بورس' | 'فرابورس')
     : leg.side === 'buy' ? rates.ifbBuy : rates.ifbSell;
   return { rate, amount: roundPositionFee(units(leg) * leg.entryPrice * rate) };
 }
-const jalali = (value: string) => positionDate(value) ? new Date(`${positionDate(value)}T12:00:00Z`).toLocaleDateString('fa-IR', { timeZone: 'Asia/Tehran' }) : '—';
+const jalali = (value: string) => positionDate(value) ? new Date(`${positionDate(value)}T12:00:00Z`).toLocaleDateString('fa-IR-u-nu-latn', { timeZone: 'Asia/Tehran' }) : '—';
 function NumericField({ label, value, onChange, optional = false }: { label: string; value: number | null; onChange: (value: number | null) => void; optional?: boolean }) {
   return <label className="position-field">{label}<Input dir="ltr" inputMode="decimal" value={value ?? ''} placeholder={optional ? 'اختیاری' : '0'} onChange={(event) => {
     const value = event.target.value;
@@ -104,7 +106,7 @@ function CollateralEditor({ position, sale, openPositions, onChange }: {
         <Input id={rateId} dir="ltr" inputMode="decimal" required
           defaultValue={Number.isFinite(collateral.annualRatePercent) ? String(collateral.annualRatePercent) : ''}
           onChange={(event) => onChange({ ...collateral, annualRatePercent: readRate(event.target.value) })} />
-        <small>سود سادهٔ روزشمار بر مبنای ۳۶۵ روز. برای وجه بدون بهره، صفر وارد کن.</small>
+        <small>سود سادهٔ روزشمار بر مبنای 365 روز. برای وجه بدون بهره، صفر وارد کن.</small>
       </label>
     </>}
     {(kind === 'option' || kind === 'stock') && <label className="position-field">
@@ -615,7 +617,7 @@ function PositionHistory({ history, openPositions, onPortfolioChange, onNameChan
   return (
     <section className="position-detail" aria-label="تاریخچه معاملات">
       <div className="position-section-heading"><h2>تاریخچه معاملات</h2></div>
-      <div className="mb-4 flex flex-wrap items-start gap-4">
+      <DashboardInputs><div className="dashboard-input-grid">
         <label className="position-field">نام سبد
           <select value={selectedPortfolio} onChange={event => setSelectedPortfolio(event.target.value)}>
             <option value="">همه سبدها</option>
@@ -632,7 +634,13 @@ function PositionHistory({ history, openPositions, onPortfolioChange, onNameChan
           {to && <small>{jalali(to)}</small>}
         </label>
         {(from || to || selectedPortfolio) && <Button className="mt-6" variant="outline" onClick={() => { setFrom(''); setTo(''); setSelectedPortfolio(''); }}>پاک‌کردن فیلترها</Button>}
-      </div>
+      </div></DashboardInputs>
+      <DashboardSummary>
+        <div><strong>{fmt(summary.rows.length)}</strong><span>معامله در بازهٔ انتخاب‌شده</span></div>
+        <div><strong>{invalidRange ? '—' : fmt(summary.initialAmount)}</strong><span>مجموع سرمایهٔ اولیه · ریال</span></div>
+        <div><strong className={invalidRange ? '' : tone(summary.profit)}>{invalidRange ? '—' : fmt(summary.profit)}</strong><span>مجموع سود و زیان · ریال</span></div>
+      </DashboardSummary>
+      <DashboardResultsHeading title="معاملات ثبت‌شده" />
       <div className="position-table-wrap">
         <table className="position-table">
           <thead><tr>
@@ -725,7 +733,7 @@ function PayoffChart({ position, spot, spotLabel, result, risk, selectedPrice, i
   const id = useId();
   const opportunity = useMemo(() => hedgedOpportunityAtExpiry(position), [position]);
   const zeroCostPrice = opportunity?.zeroCostPrice ?? null;
-  const zeroCostLabel = zeroCostPrice === null ? '' : new Intl.NumberFormat('fa-IR', {
+  const zeroCostLabel = zeroCostPrice === null ? '' : new Intl.NumberFormat('en-US', {
     maximumFractionDigits: 4,
   }).format(zeroCostPrice);
   const chart = useMemo(() => {
@@ -862,7 +870,7 @@ function PayoffChart({ position, spot, spotLabel, result, risk, selectedPrice, i
         />
       </svg>
       {inspecting && (
-        <div className="payoff-tooltip" style={cursorX < CHART_WIDTH / 2 ? { right: '0.65rem' } : { left: '0.65rem' }}>
+        <div className="payoff-tooltip payoff-tooltip-below-chart">
           {readout.map(([label, value], index) => (
             <div key={label} className={`payoff-tooltip-row ${index === 2 ? tone(profit) : ''}`}><span>{label}</span><strong dir="ltr">{value}</strong></div>
           ))}
@@ -965,7 +973,7 @@ function PositionDetail({ position, rows, openPositions, book, fundBook, fundBoo
               <td>{fmt(entry.netAmount)}<small>{item.side === 'buy' ? 'پرداخت' : 'دریافت'}</small></td>
               <td>{fmt(price)}<small>{item.side === 'buy' ? 'Bid' : 'Ask'}</small></td>
               <td className={tone(profit)}>{fmt(profit)}{closeFee !== null && <small>پس از کارمزد بستن {fmt(closeFee)} ریال</small>}</td>
-              <td className="position-quote-status">{issue || 'قیمت و حجم کافی در آخرین دریافت'}<small>{timestamp && Number.isFinite(Date.parse(timestamp)) ? `دریافت ${new Date(timestamp).toLocaleTimeString('fa-IR', { timeZone: 'Asia/Tehran' })}` : ''}</small></td>
+              <td className="position-quote-status">{issue || 'قیمت و حجم کافی در آخرین دریافت'}<small>{timestamp && Number.isFinite(Date.parse(timestamp)) ? `دریافت ${new Date(timestamp).toLocaleTimeString('fa-IR-u-nu-latn', { timeZone: 'Asia/Tehran' })}` : ''}</small></td>
             </tr>
           ))}
           {income && (
@@ -1197,7 +1205,7 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
 
   async function saveHistoryPortfolio(position: OptionPosition, portfolioName: string) {
     const name = positionPortfolioName({ portfolioName });
-    if (name.length > 100) { setError('نام سبد باید حداکثر ۱۰۰ نویسه باشد.'); return false; }
+    if (name.length > 100) { setError('نام سبد باید حداکثر 100 نویسه باشد.'); return false; }
     const saved = await persist(current => {
       const record = current.history.find(item => item.position.id === position.id);
       if (!record) throw new Error('این سابقه در تاریخچه پیدا نشد.');
@@ -1261,9 +1269,9 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
     return { ...newPosition(), portfolioName: activePortfolioNames.find(name => JSON.stringify(name) === selectedActivePortfolio) ?? '' };
   }
 
-  return <section className="positions-page mx-auto max-w-[1680px] px-4 py-6 sm:px-6" aria-label="موقعیت‌های من">
-    <div className="positions-hero"><div className="flex items-center gap-4"><div className="positions-icon"><BriefcaseBusiness /></div><h1>موقعیت‌های من</h1></div><div className="positions-hero-stats"><div><strong>{fmt(sortedPositions.length)}</strong><span>موقعیت ثبت‌شده</span></div><div><strong>{sortedPositions.length ? `${fmt(Math.max(0, daysUntilExpiry(sortedPositions[0], now)))} روز` : '—'}</strong><span>نزدیک‌ترین سررسید</span></div><div><strong className={portfolioSummary.profit !== null ? tone(portfolioSummary.profit) : ''}>{fmt(portfolioSummary.profit)}</strong><span>سود/زیان برآوردی · {fmt(portfolioSummary.profitCount)} از {fmt(sortedPositions.length)}</span></div><div><strong>{fmt(portfolioSummary.value)}</strong><span>ارزش برآوردی · {fmt(portfolioSummary.pricedCount)} از {fmt(sortedPositions.length)} · ریال</span></div></div></div>
-    <div className="positions-toolbar">
+  return <section className="positions-page dashboard-shell px-4 py-6 sm:px-6" aria-label="موقعیت‌های من">
+    <div className="positions-hero"><div className="flex items-center gap-4"><div className="positions-icon"><BriefcaseBusiness /></div><h1>موقعیت‌های من</h1></div></div>
+    <DashboardInputs title="مدیریت موقعیت‌ها"><div className="positions-toolbar">
       <div className="flex flex-wrap gap-2">
         <Button disabled={!loaded || Boolean(editing || exiting || rolling)} onClick={() => { setShowHistory(false); setEditing({ position: newPositionInSelectedPortfolio(), isNew: true }); setMessage(''); }}><Plus />ثبت موقعیت</Button>
         <Button variant={showHistory ? 'outline' : 'ghost'} aria-pressed={!showHistory} disabled={Boolean(editing || exiting)} onClick={() => setShowHistory(false)}>موقعیت‌های فعال</Button>
@@ -1279,7 +1287,7 @@ export function PositionsMonitor({ rows, fetchedAt, sourceHealthy }: { rows: Opt
           {selectedActivePortfolio && <Button variant="ghost" onClick={() => setSelectedActivePortfolio('')}>نمایش همه سبدها</Button>}
         </>}
       </div>
-    </div>
+    </div></DashboardInputs>{!showHistory && <DashboardSummary><div><strong>{fmt(sortedPositions.length)}</strong><span>موقعیت ثبت‌شده</span></div><div><strong>{sortedPositions.length ? `${fmt(Math.max(0, daysUntilExpiry(sortedPositions[0], now)))} روز` : '—'}</strong><span>نزدیک‌ترین سررسید</span></div><div><strong className={portfolioSummary.profit !== null ? tone(portfolioSummary.profit) : ''}>{fmt(portfolioSummary.profit)}</strong><span>سود/زیان برآوردی · {fmt(portfolioSummary.profitCount)} از {fmt(sortedPositions.length)}</span></div><div><strong>{fmt(portfolioSummary.value)}</strong><span>ارزش برآوردی · {fmt(portfolioSummary.pricedCount)} از {fmt(sortedPositions.length)} · ریال</span></div></DashboardSummary>}
     {loaded && !editing && !exiting && !rolling && <PositionsBackup ledger={{ positions, history }} onRestore={restoreBackup} />}
     {selected && !showHistory && !editing && !exiting && !rolling && <div className="my-3"><DataFreshness sources={[
       { label: `دارایی پایهٔ ${selected.name}`, fetchedAt: books[insCode]?.fetchedAt ?? '', healthy: !!books[insCode] },

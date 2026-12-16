@@ -1,5 +1,7 @@
 'use client';
 
+import { DashboardInspectorItem } from '@/components/dashboard-inspector';
+
 import { verifyOptionOrder, verifyUnderlyingOrder } from '@/lib/verify-order-quote';
 import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
@@ -58,7 +60,7 @@ export function ProtectivePutOrderPanel({ result, assetVolume, book, onClose }: 
     }
   }
 
-  return <section className="mt-4 rounded-xl border border-border bg-card p-4 scroll-mt-24" aria-label="آماده‌سازی سفارش پروتکتیو پوت">
+  return <DashboardInspectorItem kind="orders"><section className="mt-4 rounded-xl border border-border bg-card p-4 scroll-mt-24" aria-label="آماده‌سازی سفارش پروتکتیو پوت">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-bold">پروتکتیو پوت انتخاب‌شده · {normalizePersian(result.option.underlying)} / {normalizePersian(result.option.ticker)}</h3>
       <Button variant="ghost" size="sm" onClick={onClose}>بستن</Button>
@@ -66,19 +68,20 @@ export function ProtectivePutOrderPanel({ result, assetVolume, book, onClose }: 
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
       {legs.map(leg => <button key={leg.key} type="button" disabled={leg.disabled || sending}
         onClick={() => void prepareOrder(leg.key)}
-        className={`block rounded-lg border border-emerald-500/50 p-4 text-start transition-colors ${leg.disabled || sending ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted focus-visible:outline-2'}`}>
+        data-order-side={leg.order.side} className={`trade-action-button block rounded-lg border border-emerald-500/50 p-4 text-start transition-colors ${leg.disabled || sending ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted focus-visible:outline-2'}`}>
         <div className="flex items-center justify-between gap-2"><strong className="text-emerald-600 dark:text-emerald-400">{leg.label}</strong><ArrowUpRight className="size-4" /></div>
         <div className="mt-2 font-bold">{normalizePersian(leg.order.ticker)}</div>
         <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
           <div><span className="text-xs text-muted-foreground">قیمت (ریال)</span><strong className="block">{formatNumber(leg.order.price)}</strong></div>
           <div><span className="text-xs text-muted-foreground">{leg.key === 'stock' ? 'تعداد سهم / واحد' : 'تعداد قرارداد'}</span><strong className="block">{formatNumber(leg.order.quantity)}</strong></div>
         </div>
-        <small className="mt-3 block text-muted-foreground">{leg.disabled ? leg.reasons.join(' · ') : connection === 'connected' ? 'آماده‌سازی سفارش در ریواس' : 'اتصال به افزونه ریواس'}</small>
+        <small className={`mt-3 block text-muted-foreground ${leg.disabled ? '' : 'trade-action-connection'}`}>{leg.disabled ? leg.reasons.join(' · ') : connection === 'connected' ? 'آماده‌سازی سفارش در ریواس' : 'اتصال به افزونه ریواس'}</small>
+      <span className="trade-action-cta" aria-hidden="true">آماده‌سازی در ریواس ↗</span>
       </button>)}
     </div>
     {reasons.length > 0 && <p className="mt-2 text-sm text-muted-foreground">{reasons.join(' · ')}</p>}
     <p className="mt-2 text-xs text-muted-foreground">اگر سهم را داری، فقط کارت خرید پوت را استفاده کن. خرید دارایی پایه اختیاری و با بهترین عرضه (Ask) است؛ مبنای محاسبات جدول، قیمت اعمال پوت است.</p>
     <p className="mt-2 text-xs text-muted-foreground">{connectionLabels[connection]} قیمت و حجم با بازار تغییر می‌کند. ثبت نهایی هر سفارش در ریواس انجام می‌شود.</p>
     <output aria-live="polite" className="mt-1 block text-xs">{status}</output>
-  </section>;
+  </section></DashboardInspectorItem>;
 }

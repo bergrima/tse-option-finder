@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 export function ReleaseInformation() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  return <footer className="mx-auto max-w-[1680px] px-4 py-4 text-xs leading-6 text-muted-foreground">
+  return <footer className="dashboard-shell px-4 py-4 text-xs leading-6 text-muted-foreground">
     <p>دیده‌بان آپشن · نسخهٔ {packageInfo.version} · محاسبات برآوردی‌اند و انجام هم‌زمان پایه‌ها تضمین نمی‌شود. قیمت‌ها به ریال و تعداد آپشن به قرارداد است. ثبت نهایی سفارش و تأیید انجام معامله در کارگزاری انجام می‌شود.</p>
     <div className="flex flex-wrap items-center gap-3">
       <a href="https://github.com/bergrima/tse-option-finder/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">حریم خصوصی</a>

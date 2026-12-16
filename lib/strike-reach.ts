@@ -2,7 +2,7 @@ import type { UnderlyingOrderBook } from '../domain/market';
 
 const DAY = 86_400_000;
 const MARKET_ZONE = 'Asia/Tehran';
-const persianDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+const persianDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian-nu-latn', {
   timeZone: 'UTC',
   year: 'numeric',
   month: '2-digit',
@@ -38,12 +38,7 @@ function gregorianDay(value: string | undefined) {
 export function formatJalaliMaturity(gregorian: string, jalali: string) {
   const day = gregorianDay(gregorian);
   if (day !== null) return persianDate.format(day);
-  return (
-    jalaliKey(jalali || gregorian)?.replace(
-      /\d/g,
-      (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)],
-    ) ?? '—'
-  );
+  return jalaliKey(jalali || gregorian) ?? '—';
 }
 
 function jalaliKey(value: string) {

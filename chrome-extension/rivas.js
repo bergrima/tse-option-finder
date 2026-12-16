@@ -89,17 +89,22 @@
 
   function searchResult(search, ticker) {
     const box = search.getBoundingClientRect();
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const matches = new Set();
-    while (walker.nextNode()) {
-      if (normalize(walker.currentNode.textContent) !== normalize(ticker)) continue;
-      const element = walker.currentNode.parentElement;
-      if (!visible(element)) continue;
-      const rect = element.getBoundingClientRect();
-      // Verified dropdown appears immediately below the symbol search box.
-      if (rect.top < box.bottom - 3 || rect.top > box.bottom + 300 ||
-          rect.left < box.left - 8 || rect.right > box.right + 8 || !clickable(element)) continue;
-      matches.add(element);
+    // Rivas uses a full-width result row even when the input is narrower.
+    // Its ticker may also be split across spans or have pointer-events:none;
+    // in that case the row, rather than the text span, receives the click.
+    for (const label of exactText(document.body, ticker)) {
+      let element = label;
+      for (let level = 0; element && element !== document.body && level < 6; level++, element = element.parentElement) {
+        if (element.contains(search)) break;
+        const rect = element.getBoundingClientRect();
+        if (rect.height > 140) break;
+        if (rect.top < box.bottom - 3 || rect.top > box.bottom + 300 ||
+            rect.right <= box.left || rect.left >= box.right) continue;
+        if (!clickable(element)) continue;
+        matches.add(element);
+        break;
+      }
     }
     return matches.size === 1 ? [...matches][0] : null;
   }
@@ -125,6 +130,39 @@
   let opened = false;
   let switched = false;
   let completed = null;
+  let readyAfter = 0;
+  let fillAttempts = 0;
+  let halted = false;
+  let contextInvalidated = false;
+  const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
+
+  function invalidateContext() {
+    contextInvalidated = true;
+    halted = true;
+    stop();
+    panel.hidden = false;
+    status.textContent = 'افزونه به‌روزرسانی یا Reload شده است. همین تب ریواس و تب داشبورد را تازه‌سازی کن و سفارش را دوباره از داشبورد انتخاب کن.';
+    shadow.getElementById('retry').disabled = true;
+  }
+
+  function contextAvailable() {
+    if (contextInvalidated) return false;
+    try { if (chrome.runtime.id) return true; } catch { /* Invalid extension context. */ }
+    invalidateContext();
+    return false;
+  }
+
+  async function runtimeMessage(message) {
+    if (!contextAvailable()) return null;
+    try {
+      // sendMessage can throw synchronously after an extension reload, before
+      // it returns a Promise. A chained .catch alone cannot handle that case.
+      return await chrome.runtime.sendMessage(message);
+    } catch (error) {
+      if (!contextAvailable() || /context invalidated/i.test(String(error))) invalidateContext();
+      return null;
+    }
+  }
 
   function stop() {
     if (timer !== null) clearInterval(timer);
@@ -132,8 +170,12 @@
   }
 
   function start() {
+    if (!contextAvailable()) return;
     stop();
     searched = selected = opened = switched = false;
+    fillAttempts = 0;
+    halted = false;
+    readyAfter = Date.now() + 250;
     timer = setInterval(advance, 350);
     void advance();
   }
@@ -164,19 +206,23 @@
 
   async function fillForm(form, current) {
     filling = true;
+    let selectingCollateral = false;
+    fillAttempts++;
     try {
+      if (!contextAvailable() || !foreground()) throw new Error('page inactive');
       setInput(form.price, current.price);
       await new Promise((resolve) => setTimeout(resolve, 50));
       const latest = matchingForm(current);
-      if (!latest || draft?.id !== current.id || current.expiresAt <= Date.now()) throw new Error('form changed');
+      if (!contextAvailable() || !foreground() || !latest || draft?.id !== current.id || current.expiresAt <= Date.now()) throw new Error('form changed');
       setInput(latest.quantity, current.quantity);
       await new Promise((resolve) => setTimeout(resolve, 150));
       if (draft?.id !== current.id) return;
       const verified = matchingForm(current);
-      if (!verified || numberValue(verified.price) !== current.price || numberValue(verified.quantity) !== current.quantity) {
+      if (!contextAvailable() || !foreground() || !verified || numberValue(verified.price) !== current.price || numberValue(verified.quantity) !== current.quantity) {
         throw new Error('value mismatch');
       }
       if (current.side === 'sell' && collateralFor(current)) {
+        selectingCollateral = true;
         await selectCollateral(verified, current);
         if (draft?.id !== current.id) return;
         const covered = matchingForm(current);
@@ -191,9 +237,18 @@
           ? `قیمت و تعداد وارد شد و تضمین ${collateralDescription(current)} انتخاب شد. مشخصات را بررسی کن.`
           : 'قیمت و تعداد وارد شد. روش تضمین و مشخصات سفارش را بررسی کن و خودت ارسال فروش را بزن.'
         : 'قیمت و تعداد وارد شد. مشخصات را بررسی کن و خودت ارسال خرید را بزن.';
-      await chrome.runtime.sendMessage({ type: 'rivas-consume', id: current.id });
+      await runtimeMessage({ type: 'rivas-consume', id: current.id });
     } catch {
+      if (contextInvalidated) return;
       if (draft?.id === current.id) {
+        // A tab switch can rebuild the SPA's inputs. Retry only initial field
+        // entry, with a bound; never replay a failed collateral confirmation.
+        if (!selectingCollateral && (!foreground() || fillAttempts < 3)) {
+          readyAfter = Date.now() + 350;
+          status.textContent = 'منتظر فعال و آماده‌شدن فرم ریواس هستیم…';
+          return;
+        }
+        halted = true;
         stop();
         status.textContent = collateralFor(current)
           ? `آماده‌سازی سفارش با تضمین ${collateralDescription(current)} تأیید نشد. موجودی آزاد و روش تضمین را بررسی کن؛ تضمین دیگری خودکار جایگزین نمی‌شود.`
@@ -274,7 +329,8 @@
   async function waitForCollateral(current, read, timeout = 4000) {
     const deadline = Date.now() + timeout;
     while (draft?.id === current.id && current.expiresAt > Date.now()) {
-      const result = read();
+      if (!contextAvailable()) throw new Error('extension context invalidated');
+      const result = foreground() && read();
       if (result) return result;
       if (Date.now() >= deadline) break;
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -396,10 +452,15 @@
   }
 
   async function advance() {
-    if (!draft || filling || completed === draft.id) return;
+    if (!contextAvailable()) return;
+    if (!draft || filling || halted || completed === draft.id) return;
     if (draft.expiresAt <= Date.now()) {
       stop();
       status.textContent = 'زمان پیش‌نویس به پایان رسید. دوباره از Option Finder انتخاب کن.';
+      return;
+    }
+    if (!foreground() || Date.now() < readyAfter) {
+      status.textContent = 'منتظر فعال و آماده‌شدن تب ریواس هستیم…';
       return;
     }
 
@@ -419,8 +480,8 @@
     const sameSymbol = forms.filter((form) => form.ticker === ticker);
     if (sameSymbol.length === 1) {
       const tab = exactButton(sameSymbol[0].root, sideLabel(current.side));
-      if (!switched && clickable(tab)) {
-        switched = true;
+      if ((!switched || Date.now() - switched >= 1500) && clickable(tab)) {
+        switched = Date.now();
         tab.click(); // The verified buy/sell tab inside the identified order panel.
       }
       status.textContent = 'منتظر نمایش فرم جهت سفارش هستیم.';
@@ -433,15 +494,16 @@
         status.textContent = 'به صفحه اصلی ریواس و کادر جستجوی نماد برو.';
         return;
       }
-      if (!searched) {
+      if (!searched || normalize(search.value) !== ticker) {
         searched = true;
+        selected = false;
         setInput(search, current.ticker);
         status.textContent = 'در حال جستجوی نماد…';
         return;
       }
       const result = searchResult(search, current.ticker);
-      if (!selected && normalize(search.value) === ticker && result) {
-        selected = true;
+      if ((!selected || Date.now() - selected >= 1500) && normalize(search.value) === ticker && result) {
+        selected = Date.now();
         result.click(); // Exact visible symbol text in the search dropdown, never an order button.
       }
       status.textContent = selected ? 'منتظر بارگذاری نماد هستیم.' : 'در حال جستجوی نماد دقیق…';
@@ -452,8 +514,8 @@
     // Exclude every recognized order panel, and never click ارسال خرید / ارسال فروش.
     const candidates = buttons(document).filter((button) => text(button) === sideLabel(current.side) &&
       !forms.some((form) => form.root.contains(button)) && clickable(button));
-    if (!opened && candidates.length === 1) {
-      opened = true;
+    if ((!opened || Date.now() - opened >= 1500) && candidates.length === 1) {
+      opened = Date.now();
       candidates[0].click();
     }
     status.textContent = 'منتظر پنجره ارسال سفارش نماد و جهت انتخاب‌شده هستیم.';
@@ -469,7 +531,7 @@
     draft = null;
     panel.hidden = true;
     stop();
-    if (id) void chrome.runtime.sendMessage({ type: 'rivas-consume', id }).catch(() => {});
+    if (id && !contextInvalidated) void runtimeMessage({ type: 'rivas-consume', id });
   });
 
   chrome.runtime.onMessage.addListener((message, _sender, respond) => {
@@ -478,5 +540,22 @@
     respond({ accepted: true, draftId: message.draft?.id, strategyCollateralSelection: true });
     return false;
   });
-  void chrome.runtime.sendMessage({ type: 'rivas-pending' }).then((result) => receive(result?.draft));
+  function readPending() {
+    void runtimeMessage({ type: 'rivas-pending' }).then((result) => {
+      if (!contextInvalidated) receive(result?.draft);
+    });
+  }
+  function resume() {
+    if (!contextAvailable()) return;
+    if (!foreground()) return;
+    // Becoming visible is a lifecycle boundary: a previous search/open click
+    // may have been dropped while Rivas was rendering its background tab.
+    readyAfter = Date.now() + 250;
+    searched = selected = opened = switched = false;
+    readPending();
+  }
+  document.addEventListener('visibilitychange', resume);
+  window.addEventListener('focus', resume);
+  window.addEventListener('pageshow', resume);
+  readPending();
 })();

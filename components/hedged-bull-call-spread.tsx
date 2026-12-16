@@ -1,5 +1,13 @@
 'use client';
 
+import { FundPurchaseCard } from '@/components/fund-purchase-card';
+import { BullCallOrderPanel } from '@/components/bull-call-order-panel';
+
+import { useTerminalAppearance } from '@/components/dashboard-appearance';
+import { DashboardInspectorItem, revealDashboardInspector } from '@/components/dashboard-inspector';
+
+import { DashboardWorkspace, DashboardInputs, DashboardSummary, DashboardMarketQuote, DashboardResultsHeading } from '@/components/dashboard-layout';
+
 import { TableHorizontalControls } from '@/components/table-horizontal-controls';
 
 import {
@@ -70,12 +78,12 @@ import { oldestQuoteTimestamp } from '@/lib/data-freshness';
 import { recordTiming } from '@/lib/performance-metrics';
 import { fetchDeduped } from '@/lib/api-client';
 
-const number = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
-const percent = new Intl.NumberFormat('fa-IR', {
+const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const percent = new Intl.NumberFormat('en-US', {
   style: 'percent',
   maximumFractionDigits: 2,
 });
-const moneyFormatter = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 });
+const moneyFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const money = (value: number) => moneyFormatter.format(value);
 const formatStrikeDistance = (spot: number, strike: number) =>
   formatSignedPercent(percentDistance(strike, spot));
@@ -282,6 +290,7 @@ export function HedgedBullCallSpread({
     return () => clearInterval(timer);
   }, []);
   const [chartId, setChartId] = useState<string | null>(null);
+  const terminal = useTerminalAppearance();
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const orderPanelRef = useRef<HTMLElement>(null);
   const [search, setSearch] = useState('');
@@ -488,6 +497,7 @@ export function HedgedBullCallSpread({
   function selectOrder(item: HedgeOpportunity) {
     if (item.quantity <= 0) return;
     setSelectedOrderId(item.id);
+    if (terminal) { setChartId(item.id); revealDashboardInspector(); return; }
     requestAnimationFrame(() => {
       orderPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       orderPanelRef.current?.focus({ preventScroll: true });
@@ -529,7 +539,7 @@ export function HedgedBullCallSpread({
             type="button"
             className="chart-button chart-button-blue"
             disabled={item.quantity === 0}
-            onClick={(event) => { event.stopPropagation(); setChartId(item.id); }}
+            onClick={(event) => { event.stopPropagation(); setChartId(item.id); if (terminal) setSelectedOrderId(item.id); }}
             aria-label={`نمایش نمودار سود و زیان ${item.long.ticker} و ${item.short.ticker}`}
           >
             <Activity className="size-4" aria-hidden="true" />
@@ -756,22 +766,13 @@ export function HedgedBullCallSpread({
           <ShieldCheck className="size-6" />
         </div>
         <h2 className="flex-1 text-2xl font-black tracking-tight">{title}</h2>
-        {!allSymbols && (
-          <div className="text-left tabular-nums" dir="ltr">
-            <p className="text-[10px] text-muted-foreground">
-              آخرین معامله {normalize(selectedUnderlying)}
-            </p>
-            <p className="mt-1 text-2xl font-black">
-              {activeBook?.last ? number.format(activeBook.last) : '—'}
-            </p>
-          </div>
-        )}
+
       </header>
 
-      <div className="mt-4 flex flex-wrap items-end gap-3">
+      <DashboardInputs><div className="dashboard-input-grid">
         {allSymbols ? (
           <>
-            <div className="w-56 max-w-full">
+            <div className="w-56 max-w-full" data-dashboard-field="symbol">
               <label
                 htmlFor="hedged-search"
                 className="mb-1.5 block text-[11px] font-bold text-muted-foreground"
@@ -788,7 +789,7 @@ export function HedgedBullCallSpread({
                 }}
               />
             </div>
-            <label className="grid w-44 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground">
+            <label className="grid w-44 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground" data-dashboard-field="maturity">
               سررسید
               <NativeSelect
                 value={expiry}
@@ -809,7 +810,7 @@ export function HedgedBullCallSpread({
           </>
         ) : (
           <>
-            <label className="grid w-56 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground">
+            <label className="grid w-56 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground" data-dashboard-field="symbol">
               نماد
               <NativeSelect
                 value={selectedUnderlying}
@@ -827,7 +828,7 @@ export function HedgedBullCallSpread({
                 ))}
               </NativeSelect>
             </label>
-            <div className="min-w-0 flex-1 basis-64">
+            <div className="min-w-0 flex-1 basis-64" data-dashboard-field="maturity">
               <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
                 سررسید
               </p>
@@ -885,17 +886,18 @@ export function HedgedBullCallSpread({
             suffix="٪"
           />
         </div>
-      </div>
-      <div className="mt-3 flex flex-wrap items-end gap-2">
+      </div><div className="mt-3 flex flex-wrap items-end gap-2">
         <Button
           variant={onlyReachable ? 'default' : 'outline'}
           aria-pressed={onlyReachable}
           onClick={() => { setOnlyReachable((value) => !value); setPage(0); }}
-          title="حذف ردیف‌های ناممکن طبق فرمول فاصله تا اعمال فروش / ۳ یا ۶؛ ردیف‌های نامشخص باقی می‌مانند."
+          title="حذف ردیف‌های ناممکن طبق فرمول فاصله تا اعمال فروش / 3 یا 6؛ ردیف‌های نامشخص باقی می‌مانند."
         >
           دارای امکان رسیدن به حداکثر سود
         </Button>
-        <div className="flex flex-wrap gap-2 sm:mr-auto">
+
+      </div></DashboardInputs><DashboardWorkspace>
+<DashboardSummary layout="metrics" quote={!allSymbols && <DashboardMarketQuote label={`آخرین معامله ${normalize(selectedUnderlying)}`} value={activeBook?.last ? number.format(activeBook.last) : '—'} />}>
           <MiniStatCard
             label="اسپرد فعال"
             value={opportunities.filter((item) => item.active).length}
@@ -906,8 +908,8 @@ export function HedgedBullCallSpread({
             value={filtered.length}
             tone="slate"
           />
-        </div>
-      </div>
+        </DashboardSummary>
+<div className="dashboard-results">
       {allSymbols && <div className="mt-3"><DataFreshness sources={[{
         label: 'دارایی‌های پایهٔ هجد',
         fetchedAt: oldestQuoteTimestamp(Object.values(books).filter((book): book is UnderlyingOrderBook => !!book).map(book => ({ quoteFetchedAt: book.fetchedAt }))),
@@ -936,8 +938,12 @@ export function HedgedBullCallSpread({
         </details>
       )}
 
+      {terminal && selectedOrder && <BullCallOrderPanel key={`orders:${selectedOrder.id}`} long={selectedOrder.long} short={selectedOrder.short}
+        active={selectedOrder.active} sizing={null} budgetActive={false} fixedQuantity={selectedOrder.quantity}
+        onClose={() => { setSelectedOrderId(null); setChartId(null); }} />}
+      {terminal && selectedOrder && <FundPurchaseCard key={`fund:${selectedOrder.id}`} orderValue={selectedOrder.fixedIncomeOrderValue} />}
       {selectedOrder && (
-        <section className="hedged-order-summary mt-4" ref={orderPanelRef} tabIndex={-1} aria-label="برنامهٔ سفارش ردیف انتخاب‌شده">
+        <DashboardInspectorItem kind="orders"><details className="inspector-calculation-details" open={!terminal}><summary>جزئیات محاسبهٔ این ردیف</summary><section className="hedged-order-summary mt-4" ref={orderPanelRef} tabIndex={-1} aria-label="برنامهٔ سفارش ردیف انتخاب‌شده">
           <div className="hedged-order-summary-head">
             <div>
               <span className="hedged-order-summary-kicker">ردیف انتخاب‌شده · {normalize(selectedOrder.long.underlying)} · سررسید {expiryLabel(selectedOrder.long)}</span>
@@ -948,7 +954,7 @@ export function HedgedBullCallSpread({
           </div>
           <div className="hedged-order-steps">
             <article className="hedged-order-step hedged-order-step-buy">
-              <span className="hedged-order-step-tag">۱ · خرید کال</span>
+              <span className="hedged-order-step-tag">1 · خرید کال</span>
               <strong>{selectedOrder.long.ticker}</strong>
               <p>{number.format(selectedOrder.quantity)} قرارداد</p>
               <dl>
@@ -957,7 +963,7 @@ export function HedgedBullCallSpread({
               </dl>
             </article>
             <article className="hedged-order-step hedged-order-step-sell">
-              <span className="hedged-order-step-tag">۲ · فروش کال</span>
+              <span className="hedged-order-step-tag">2 · فروش کال</span>
               <strong>{selectedOrder.short.ticker}</strong>
               <p>{number.format(selectedOrder.quantity)} قرارداد</p>
               <dl>
@@ -966,7 +972,7 @@ export function HedgedBullCallSpread({
               </dl>
             </article>
             <article className="hedged-order-step hedged-order-step-income">
-              <span className="hedged-order-step-tag">۳ · خرید صندوق درآمد ثابت</span>
+              <span className="hedged-order-step-tag">3 · خرید صندوق درآمد ثابت</span>
               <strong>صندوق انتخابی شما</strong>
               <p>مبلغ سفارش برای بخش پوشش</p>
               <dl>
@@ -977,10 +983,10 @@ export function HedgedBullCallSpread({
           </div>
           {selectedOrder.collateralCapital > 0 && <p className="text-sm">تضمین اضافه {money(selectedOrder.collateralCapital)} ریال · سود روزشمار {money(selectedOrder.collateralInterest)} ریال</p>}
           {!selectedOrder.active && <p className="hedged-order-summary-warning">این ردیف اکنون شرایط اجرای سفارش را ندارد؛ پیش از اقدام، وضعیت معاملات و حجم سرخط را دوباره بررسی کن.</p>}
-        </section>
+        </section></details></DashboardInspectorItem>
       )}
 
-      <div className="strategy-table-panel mt-4">
+      <div className="strategy-table-panel mt-4"><DashboardResultsHeading />
         <StrategyFilterSummary label={allSymbols ? 'فیلترهای فعال همه نمادها' : `فیلترهای فعال ${selectedUnderlying}`} count={filtered.length} onClearAll={() => setColumnFilters({})} filters={Object.entries(columnFilters).flatMap(([id, value]) => value && isSortableColumn(id) ? [{
               id, label: orderedColumns.find((column) => column.id === id)?.label ?? id, value,
               clear: () => setColumnFilters((current) => ({ ...current, [id]: undefined })),
@@ -1062,6 +1068,9 @@ export function HedgedBullCallSpread({
                     <TableRow
                       key={item.id}
                       className={`text-center tabular-nums ${markedIds.has(item.id) ? 'marked-table-row' : ''} ${item.active ? '' : 'inactive-strategy-row'} ${item.quantity > 0 ? 'hedged-selectable-row' : ''} ${selectedOrderId === item.id ? 'hedged-selected-row' : ''}`}
+                      tabIndex={item.quantity > 0 ? 0 : undefined}
+                      aria-selected={terminal ? selectedOrderId === item.id : undefined}
+                      onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) selectOrder(item); }}
                       onClick={() => selectOrder(item)}
                     >
                       {orderedColumns.map(({ id, cell }) => (
@@ -1112,6 +1121,7 @@ export function HedgedBullCallSpread({
           </>
         )}
       </div>
+</div></DashboardWorkspace>
     </section>
   );
 }

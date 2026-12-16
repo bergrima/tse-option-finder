@@ -1,13 +1,17 @@
-const number = new Intl.NumberFormat('fa-IR');
-const decimal = new Intl.NumberFormat('fa-IR', {
+const number = new Intl.NumberFormat('en-US');
+const decimal = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 
-export function normalizeNumericInput(value: string) {
+export function toEnglishDigits(value: string) {
   return value
     .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-    .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+}
+
+export function normalizeNumericInput(value: string) {
+  return toEnglishDigits(value)
     .replace(/[٬,\s]/g, '')
     .replace('٫', '.');
 }
@@ -31,7 +35,7 @@ export function formatSignedPercent(value: number) {
 
 export function formatYtm(value: number, signed = true) {
   if (!Number.isFinite(value)) return '—';
-  if (value > 1000) return '+۱۰۰۰٪';
+  if (value > 1000) return '+1000٪';
   return signed ? formatSignedPercent(value) : formatPercent(value);
 }
 

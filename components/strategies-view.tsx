@@ -54,7 +54,7 @@ export function StrategiesView({
     },
   ];
   return (
-    <section className="mx-auto max-w-[1320px] px-4 py-7 sm:px-6 sm:py-10">
+    <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7">
       <h2 className="mb-5 text-2xl font-black tracking-tight sm:mb-6 sm:text-3xl">
         استراتژی‌های اختیار معامله
       </h2>

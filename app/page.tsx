@@ -1,9 +1,14 @@
 'use client';
 
+import { DashboardWorkspace, DashboardInputs, DashboardSummary, DashboardMarketQuote, DashboardResultsHeading, DashboardControlsContext } from '@/components/dashboard-layout';
+import { DashboardAppearanceControl, useTerminalAppearance } from '@/components/dashboard-appearance';
+import { DashboardInspectorProvider, revealDashboardInspector } from '@/components/dashboard-inspector';
+
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { AllStrategyOpportunities, type AllSymbolsResults, type StrategyOpportunity } from '@/components/all-strategy-opportunities';
 import { HedgedBullCallSpread } from '@/components/hedged-bull-call-spread';
 import { ConversionOrderPanel } from '@/components/conversion-order-panel';
+import { EntryOrderPanel } from '@/components/entry-order-panel';
 import { BullCallOrderPanel } from '@/components/bull-call-order-panel';
 import { ProtectivePut } from '@/components/protective-put';
 import { usePersistedMarks } from '@/hooks/use-persisted-marks';
@@ -217,8 +222,8 @@ type ConversionItem = CollateralColumns & {
   showOrders: () => void;
 };
 
-const number = new Intl.NumberFormat('fa-IR');
-const decimal = new Intl.NumberFormat('fa-IR', {
+const number = new Intl.NumberFormat('en-US');
+const decimal = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
@@ -840,7 +845,6 @@ export default function Home() {
   const [selectedUnderlying, setSelectedUnderlying] = useState('');
   const [selectedMaturity, setSelectedMaturity] = useState('');
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [updatedAt, setUpdatedAt] = useState('');
   const [feedSources, setFeedSources] = useState<FeedSource[]>([]);
@@ -861,8 +865,7 @@ export default function Home() {
   const loadData = useCallback(async (manual = false, background = false) => {
     if (optionsRequestInFlight.current) return;
     optionsRequestInFlight.current = true;
-    if (manual) setRefreshing(true);
-    else if (!background) setLoading(true);
+    if (!manual && !background) setLoading(true);
     setError('');
     try {
       const started = performance.now();
@@ -927,7 +930,6 @@ export default function Home() {
     } finally {
       optionsRequestInFlight.current = false;
       if (!background) setLoading(false);
-      setRefreshing(false);
     }
   }, []);
 
@@ -1043,8 +1045,17 @@ export default function Home() {
     <OnlyActiveContext.Provider value={onlyActive}>
     <StrategyCollateralProvider>
     <main className="min-h-screen bg-background text-foreground" dir="rtl">
+      <aside className="terminal-rail" aria-label="منوی ترمینال">
+        <div className="terminal-rail-brand"><TrendingUp aria-hidden="true" /><span>دیده‌بان آپشن</span><small>ترمینال معاملات اختیار</small></div>
+        <nav aria-label="بخش‌های ترمینال">
+          <button type="button" className={view === 'chain' ? 'terminal-nav-active' : ''} onClick={() => setView('chain')}><Layers3 aria-hidden="true" />زنجیره آپشن</button>
+          <button type="button" className={view === 'strategies' || view === 'long-call' || view === 'hedged-bull-call-spread' || view === 'protective-put' || isStrategyView(view) ? 'terminal-nav-active' : ''} onClick={() => setView('strategies')}><Puzzle aria-hidden="true" />استراتژی</button>
+          <button type="button" className={view === 'positions' ? 'terminal-nav-active' : ''} onClick={() => setView('positions')}><BriefcaseBusiness aria-hidden="true" />موقعیت‌های من</button>
+        </nav>
+        <div className="terminal-rail-note"><span className="terminal-live-dot" />محیط محلی · داده‌های بازار</div>
+      </aside>
       <header className="app-header">
-        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <div className="dashboard-shell flex flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="brand-mark" aria-hidden="true">
               <TrendingUp className="size-5" />
@@ -1082,23 +1093,11 @@ export default function Home() {
           </nav>
 
           <div className="flex items-center gap-2">
+            <DashboardAppearanceControl />
             <AppUpdateButton />
-            <Button
-              variant="outline"
-              size="lg"
-              onClick={() => {
-                void loadData(true);
-                if (view !== 'strategies')
-                  void loadUnderlyingQuote();
-              }}
-              disabled={refreshing}
-            >
-              <RefreshCw className={refreshing ? 'animate-spin' : ''} />
-              <span className="hidden sm:inline">به‌روزرسانی</span>
-            </Button>
           </div>
         </div>
-      <section className="mx-auto max-w-[1680px] px-4 pb-3 sm:px-6" aria-label="وضعیت دریافت داده">
+      <section className="dashboard-shell px-4 pb-3 sm:px-6" aria-label="وضعیت دریافت داده">
         <DataFreshness sources={[
           ...(feedSources.length ? feedSources.map(source => ({ ...source, healthy: source.healthy && !feedError, error: feedError || source.error }))
             : [{ label: 'آپشن‌ها', fetchedAt: updatedAt, healthy: optionsHealthy, error: feedError }]),
@@ -1107,28 +1106,29 @@ export default function Home() {
         ]} />
       </section>
       </header>
-      <div className="mx-auto max-w-[1680px] px-4 sm:px-6">
+      <div className="dashboard-shell px-4 sm:px-6">
         <PerformanceDetails />
       </div>
 
-      {(isStrategyView(view) || view === 'hedged-bull-call-spread' || view === 'protective-put') && (
-        <fieldset className="flex flex-wrap gap-2 border-0 px-3 pt-5 sm:px-5" aria-label="فیلترهای نمایش استراتژی">
-          <StrategyToggle label="نمایش فقط فعال‌ها" checked={onlyActive} onChange={setOnlyActive} />
+      <DashboardInspectorProvider key={view}>
+      <DashboardControlsContext.Provider value={(isStrategyView(view) || view === 'hedged-bull-call-spread' || view === 'protective-put') ? <> <StrategyToggle label="نمایش فقط فعال‌ها" checked={onlyActive} onChange={setOnlyActive} />
           {view !== 'protective-put' && <StrategyToggle label="همه نمادها در یک لیست" checked={allSymbols} onChange={setAllSymbols} />}
           {view === 'covered-call' && <StrategyToggle label="سهمو دارم و میخوام نگه دارم" checked={keepCoveredCallStock} onChange={setKeepCoveredCallStock} />}
-        </fieldset>
-      )}
+         </> : null}>
       {view === 'positions' ? (
         <PositionsMonitor rows={rows} fetchedAt={updatedAt} sourceHealthy={optionsHealthy} />
       ) : view === 'chain' || view === 'long-call' ? (
-        <section className="mx-auto w-full px-3 py-5 sm:px-4 sm:py-7 xl:px-5">
-          {view === 'long-call' && <div className="mb-4" dir="rtl">
-            <Button variant="ghost" size="sm" onClick={() => setView('strategies')}><ArrowRight className="size-4" />بازگشت به استراتژی‌ها</Button>
-            <h2 className="mt-2 text-2xl font-black" dir="ltr">Long Call</h2>
-            <p className="mt-2 text-xs text-muted-foreground">سربه‌سر = قیمت اعمال + Ask؛ فاصله تا سربه‌سر = (سربه‌سر − قیمت فعلی دارایی پایه) / قیمت فعلی دارایی پایه × ۱۰۰. محاسبه بدون کارمزد است؛ فاصلهٔ منفی یعنی قیمت فعلی بالاتر از سربه‌سر قرار دارد.</p>
-          </div>}
-          <div className="chain-toolbar">
-            <div className="min-w-[220px]">
+        <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7">
+          {view === 'long-call' && <Button className="mb-4" variant="ghost" size="sm" onClick={() => setView('strategies')}><ArrowRight className="size-4" />بازگشت به استراتژی‌ها</Button>}
+          <header className="strategy-hero">
+            <div className="strategy-icon strategy-icon-blue"><Activity className="size-6" /></div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-2xl font-black">{view === 'long-call' ? <bdi>Long Call</bdi> : 'زنجیره آپشن'}</h2>
+              {view === 'long-call' && <p className="mt-2 text-xs text-muted-foreground">سربه‌سر = قیمت اعمال + Ask؛ فاصله تا سربه‌سر = (سربه‌سر − قیمت فعلی دارایی پایه) / قیمت فعلی دارایی پایه × 100. محاسبه بدون کارمزد است؛ فاصلهٔ منفی یعنی قیمت فعلی بالاتر از سربه‌سر قرار دارد.</p>}
+            </div>
+          </header>
+          <DashboardInputs><div className="dashboard-input-grid">
+            <div className="min-w-[220px]" data-dashboard-field="symbol">
               <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
                 دارایی پایه
               </p>
@@ -1146,7 +1146,30 @@ export default function Home() {
               </NativeSelect>
             </div>
 
-            <div className="quote-card">
+            <div className="dashboard-maturity-field" data-dashboard-field="maturity"><p className="dashboard-field-label">سررسید</p>          <div
+            className="maturity-tabs"
+            role="tablist"
+            aria-label="سررسیدهای قرارداد"
+          >
+            {maturities.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={selectedMaturity === item.key}
+                className={`maturity-tab ${selectedMaturity === item.key ? 'maturity-tab-active' : ''}`}
+                onClick={() => setSelectedMaturity(item.key)}
+              >
+                <CalendarDays className="size-4" />
+                <span className="font-bold">
+                  {formatJalaliMaturity(item.gregorian, item.jalali)}
+                </span>
+                <span className="tab-days">{number.format(item.days)} روز</span>
+              </button>
+            ))}
+          </div></div></div></DashboardInputs>
+<DashboardWorkspace>
+<DashboardSummary><div className="quote-card">
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-xl font-black">
@@ -1172,9 +1195,7 @@ export default function Home() {
                   </p>
                 )}
               </div>
-            </div>
-
-            <div className="hidden min-w-56 grid-cols-2 gap-5 border-r border-slate-200 pr-5 xl:grid">
+            </div><div className="grid grid-cols-2 gap-5">
               <MiniStat
                 label="قراردادهای این نماد"
                 value={formatNumber(selectedRows.length)}
@@ -1183,8 +1204,8 @@ export default function Home() {
                 label="تعداد سررسید"
                 value={formatNumber(maturities.length)}
               />
-            </div>
-          </div>
+            </div></DashboardSummary>
+<div className="dashboard-results">
 
           {warnings.length > 0 && (
             <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
@@ -1198,34 +1219,7 @@ export default function Home() {
             </div>
           )}
 
-          <div className="mt-5 flex items-center gap-2 text-xs font-bold text-emerald-700">
-            <Activity className="size-4" /> {view === 'long-call' ? 'قراردادهای خرید کال · Long Call' : 'زنجیره قراردادها'}
-          </div>
-
-          <div
-            className="maturity-tabs"
-            role="tablist"
-            aria-label="سررسیدهای قرارداد"
-          >
-            {maturities.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                role="tab"
-                aria-selected={selectedMaturity === item.key}
-                className={`maturity-tab ${selectedMaturity === item.key ? 'maturity-tab-active' : ''}`}
-                onClick={() => setSelectedMaturity(item.key)}
-              >
-                <CalendarDays className="size-4" />
-                <span className="font-bold">
-                  {formatJalaliMaturity(item.gregorian, item.jalali)}
-                </span>
-                <span className="tab-days">{number.format(item.days)} روز</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="chain-panel">
+<div className="chain-panel"><DashboardResultsHeading title={view === 'long-call' ? 'قراردادهای خرید کال' : 'زنجیره قراردادها'} />
             {error ? (
               <ErrorState message={error} onRetry={() => void loadData(true)} />
             ) : loading ? (
@@ -1248,6 +1242,7 @@ export default function Home() {
               </div>
             )}
           </div>
+</div></DashboardWorkspace>
         </section>
       ) : view === 'strategies' ? (
         <StrategiesView
@@ -1353,6 +1348,8 @@ export default function Home() {
           bookError={bookError}
         />
       ) : null}
+      </DashboardControlsContext.Provider>
+      </DashboardInspectorProvider>
     </main>
     </StrategyCollateralProvider>
     </OnlyActiveContext.Provider>
@@ -1492,6 +1489,7 @@ function AllSymbolsTable<T extends { id: string; activeTrading: boolean; marked:
 }
 
 function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPosition, ownedUnderlyingCostBasis, page, setPage, showChart, selectBullCall, selectConversion, riskBudget, investmentBudget, keepStock }: AllSymbolsResults & { strategy: FinancialStrategy; riskBudget: string; investmentBudget: string; keepStock: boolean }) {
+  const terminal = useTerminalAppearance();
   const { storageKey, layoutKey } = {
     'covered-call': { storageKey: COVERED_CALL_MARKS_KEY, layoutKey: 'option-finder:columns:covered-call' },
     'bull-call-spread': { storageKey: BULL_CALL_MARKS_KEY, layoutKey: 'option-finder:columns:bull-call' },
@@ -1538,6 +1536,7 @@ function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPo
     }));
     return <AllSymbolsTable
       {...pagination}
+      onSelectRow={terminal ? (row) => row.showChart() : undefined}
       columns={coveredCallDisplayColumns(hasExistingPosition, keepStock, true)}
       data={data}
       defaultSorting={keepStock ? noDefaultSorting : defaultAllSymbolsSorting}
@@ -1636,6 +1635,8 @@ function CoveredCallView({
   const onlyActive = useContext(OnlyActiveContext);
   const collateral = useStrategyCollateral('covered-call', keepStock);
   const { filter: collateralFilter, holding: collateralHolding } = collateral;
+  const terminal = useTerminalAppearance();
+  const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(
     null,
   );
@@ -1740,8 +1741,7 @@ function CoveredCallView({
             ytmPercent,
             hedgePercent,
             distanceToMaxProfitPercent,
-            showChart: () =>
-              setChartConfig({
+            showChart: () => { if (terminal) setSelectedCallId(option.id); setChartConfig({
                 kind: 'covered-call',
                 shortExerciseCost: analysis.shortExerciseCost,
                 title: `Covered Call · ${normalizePersian(option.ticker)}`,
@@ -1751,7 +1751,7 @@ function CoveredCallView({
                 daysToMaturity: option.daysToMaturity,
                 breakEven,
                 strike: option.strikePrice,
-              }),
+              }); },
             marked: markedIds.has(option.id),
             toggleMarked: () =>
               toggleMarked(option.id),
@@ -1764,6 +1764,7 @@ function CoveredCallView({
           b.maxReturnPercent - a.maxReturnPercent,
       );
   }, [
+    terminal,
     activeBook?.last,
     financialItems,
     collateralFilter,
@@ -1805,8 +1806,15 @@ function CoveredCallView({
   );
   const activeCount = strategyData.filter((item) => item.activeTrading).length;
 
+  const selectedCall = selectedRows.find(option => option.id === selectedCallId);
+  const selectedCallItem = strategyData.find(item => item.id === selectedCallId);
   return (
     <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7">
+      {terminal && selectedCall && selectedCallItem && <EntryOrderPanel key={selectedCall.id} option={selectedCall}
+        active={selectedCallItem.activeTrading && !financialRefreshing && !financialError && !error && !bookError} covered
+        underlyingAsk={activeBook?.ask ?? 0} underlyingAskVolume={activeBook?.askVolume ?? 0}
+        ownsUnderlying={hasExistingUnderlying} ownedUnits={savedStock?.available ?? Number(ownedShares)}
+        collateralFilter={collateralFilter} collateralHolding={collateralHolding} onClose={() => { setSelectedCallId(null); setChartConfig(null); }} />}
       {chartConfig && (
         <StrategyPayoffChart
           config={chartConfig}
@@ -1826,22 +1834,11 @@ function CoveredCallView({
           <ShieldCheck className="size-6" />
         </div>
         <h2 className="flex-1 text-2xl font-black tracking-tight">Covered Call</h2>
-        <div className="text-left tabular-nums" dir="ltr">
-          <p className="text-[10px] text-muted-foreground">
-            آخرین معامله {normalizePersian(selectedUnderlying)}
-          </p>
-          <p className="mt-1 text-2xl font-black">
-            {formatNumber(activeBook?.last)}
-          </p>
-          <p className="mt-0.5 text-[9px] text-muted-foreground">
-            {manualOwnedCostBasis !== undefined ? 'بهای تمام‌شدهٔ هر سهم' : 'قیمت مبنای محاسبه'}:{' '}
-            {formatNumber(needsOwnedCostBasis ? calculationUnderlyingPrice : manualOwnedCostBasis ?? calculationUnderlyingPrice)} · زمان بازار{' '}
-            {formatMarketTime(activeBook?.marketTime)}
-          </p>
-        </div>
+
       </div>
 
-      {!keepStock && !savedStock && <button
+      <DashboardInputs>
+{!keepStock && !savedStock && <button
         type="button"
         className={`existing-underlying-toggle ${hasExistingUnderlying ? 'existing-underlying-toggle-active' : ''}`}
         aria-pressed={hasExistingUnderlying}
@@ -1861,14 +1858,14 @@ function CoveredCallView({
         {!keepStock && <>
           <label className="flex items-center gap-2 text-sm font-bold"><input type="checkbox" checked={includeOwnedCostBasis} onChange={(event) => setIncludeOwnedCostBasis(event.target.checked)} />افزودن بهای تمام‌شده</label>
           {includeOwnedCostBasis && <label htmlFor="covered-call-owned-cost-basis" className="mt-3 block text-xs font-bold">بهای تمام‌شدهٔ هر سهم با احتساب کارمزد خرید (ریال)
-            <Input id="covered-call-owned-cost-basis" className="mt-1.5 max-w-72" dir="ltr" inputMode="decimal" value={ownedCostBasisInput} onChange={(event) => setOwnedCostBasisInput(event.target.value)} placeholder="مثلاً ۱۰٬۰۰۰" />
+            <Input id="covered-call-owned-cost-basis" className="mt-1.5 max-w-72" dir="ltr" inputMode="decimal" value={ownedCostBasisInput} onChange={(event) => setOwnedCostBasisInput(event.target.value)} placeholder="مثلاً 10,000" />
           </label>}
           {needsOwnedCostBasis && <p className="mt-2 text-xs text-amber-500">برای محاسبهٔ سود و زیان، بهای تمام‌شدهٔ مثبت هر سهم را وارد کن.</p>}
         </>}
       </div>}
 
-      <div className="mt-4 grid gap-3 lg:grid-cols-[240px_1fr_170px_auto] lg:items-end">
-        <div>
+      <div className="dashboard-input-grid">
+        <div data-dashboard-field="symbol">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <p className="text-[11px] font-bold text-muted-foreground">
               نماد
@@ -1886,7 +1883,7 @@ function CoveredCallView({
             ))}
           </NativeSelect>
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0" data-dashboard-field="maturity">
           <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
             سررسید
           </p>
@@ -1913,7 +1910,17 @@ function CoveredCallView({
             ))}
           </div>
         </div>
-        <div className="flex min-w-0 flex-wrap gap-2">
+
+      </div>
+</DashboardInputs>
+<DashboardWorkspace>
+<DashboardSummary layout="metrics" quote={<DashboardMarketQuote
+  label={`آخرین معامله ${normalizePersian(selectedUnderlying)}`}
+  value={formatNumber(activeBook?.last)}
+  details={<> {manualOwnedCostBasis !== undefined ? 'بهای تمام‌شدهٔ هر سهم' : 'قیمت مبنای محاسبه'}:{' '}
+            {formatNumber(needsOwnedCostBasis ? calculationUnderlyingPrice : manualOwnedCostBasis ?? calculationUnderlyingPrice)} · زمان بازار{' '}
+            {formatMarketTime(activeBook?.marketTime)} </>}
+/>}>
           <MiniStatCard label="کال‌های فعال" value={activeCount} tone="green" />
           <MiniStatCard
             label="منتخب"
@@ -1925,8 +1932,8 @@ function CoveredCallView({
             value={filteredStrategyData.length}
             tone="slate"
           />
-        </div>
-      </div>
+        </DashboardSummary>
+<div className="dashboard-results">
 
       {bookError && !hasExistingUnderlying && (
         <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
@@ -1961,6 +1968,9 @@ function CoveredCallView({
                 {markedTable.getRowModel().rows.map((row) => (
                   <TableRow
                     key={row.id}
+                    tabIndex={terminal ? 0 : undefined} aria-selected={terminal ? selectedCallId === row.original.id : undefined}
+                    onClick={terminal ? (event) => { if (!(event.target as HTMLElement).closest('button, input, select, a')) row.original.showChart(); } : undefined}
+                    onKeyDown={terminal ? (event) => { if (event.key === 'Enter' && event.target === event.currentTarget) row.original.showChart(); } : undefined}
                     className={
                       row.original.activeTrading
                         ? 'marked-table-row'
@@ -1984,6 +1994,7 @@ function CoveredCallView({
       )}
 
       <div className="strategy-table-panel mt-4">
+<DashboardResultsHeading />
         <TableHorizontalControls targetId="covered-call-table-scroll" />
         <StrategyTableSummary table={table} />
         {financialRequest && <AnalysisStatus updating={financialRefreshing} error={financialError} updatedAt={financialUpdatedAt} />}
@@ -2002,6 +2013,9 @@ function CoveredCallView({
                 {table.getRowModel().rows.map((row) => (
                   <TableRow
                     key={row.id}
+                    tabIndex={terminal ? 0 : undefined} aria-selected={terminal ? selectedCallId === row.original.id : undefined}
+                    onClick={terminal ? (event) => { if (!(event.target as HTMLElement).closest('button, input, select, a')) row.original.showChart(); } : undefined}
+                    onKeyDown={terminal ? (event) => { if (event.key === 'Enter' && event.target === event.currentTarget) row.original.showChart(); } : undefined}
                     className={
                       row.original.activeTrading ? '' : 'inactive-strategy-row'
                     }
@@ -2021,6 +2035,7 @@ function CoveredCallView({
           </div>
         )}
       </div>
+</div></DashboardWorkspace>
     </section>
   );
 }
@@ -2061,6 +2076,7 @@ function BullCallSpreadView({
   const { filter: collateralFilter, holding: collateralHolding } = collateral;
   const strategyKey = 'bull-call-spread' as const;
   const strategyLabel = 'Bull Call Spread';
+  const terminal = useTerminalAppearance();
   const [chartCombinationId, setChartCombinationId] = useState<string | null>(
     null,
   );
@@ -2175,7 +2191,7 @@ function BullCallSpreadView({
             longOptionPrice: longCall.ask,
             shortOptionPrice: shortCall.bid,
           },
-          showChart: () => setChartCombinationId(combinationId),
+          showChart: () => { setChartCombinationId(combinationId); if (terminal) setSizingId(combinationId); },
           marked: markedIds.has(combinationId),
           toggleMarked: () =>
             toggleMarked(combinationId),
@@ -2188,6 +2204,7 @@ function BullCallSpreadView({
         b.riskReward - a.riskReward,
     );
   }, [
+    terminal,
     activeBook,
     financialItems,
     collateralFilter,
@@ -2255,7 +2272,8 @@ function BullCallSpreadView({
     : null;
   const selectSpread = (id: string) => {
     setSizingId(id);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (terminal) { setChartCombinationId(id); revealDashboardInspector(); }
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -2268,7 +2286,7 @@ function BullCallSpreadView({
       )}
       {sizingItem?.longOption && sizingItem.shortOption && <BullCallOrderPanel key={sizingItem.id}
         long={sizingItem.longOption} short={sizingItem.shortOption} active={sizingItem.activeTrading && !financialRefreshing && !financialError && !error && !bookError}
-        sizing={sizing} budgetActive={riskBudgetInput.trim() !== ''} onClose={() => setSizingId(null)} />}
+        sizing={sizing} budgetActive={riskBudgetInput.trim() !== ''} onClose={() => { setSizingId(null); if (terminal) setChartCombinationId(null); }} />}
       <button
         type="button"
         className="mb-4 inline-flex items-center gap-1 text-xs font-bold text-muted-foreground hover:text-blue-700"
@@ -2282,20 +2300,11 @@ function BullCallSpreadView({
           <TrendingUp className="size-6" />
         </div>
         <h2 className="flex-1 text-2xl font-black tracking-tight">{strategyLabel}</h2>
-        <div className="text-left tabular-nums" dir="ltr">
-          <p className="text-[10px] text-muted-foreground">
-            آخرین معامله {normalizePersian(selectedUnderlying)}
-          </p>
-          <p className="mt-1 text-2xl font-black">
-            {formatNumber(activeBook?.last)}
-          </p>
-          <p className="mt-0.5 text-[9px] text-muted-foreground">
-            زمان بازار {formatMarketTime(activeBook?.marketTime)}
-          </p>
-        </div>
+
       </div>
-      <div className="mt-4 flex flex-wrap items-end gap-3">
-        <div className="w-56 max-w-full">
+      <DashboardInputs>
+<div className="dashboard-input-grid">
+        <div className="w-56 max-w-full" data-dashboard-field="symbol">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <p className="text-[11px] font-bold text-muted-foreground">
               نماد
@@ -2313,7 +2322,7 @@ function BullCallSpreadView({
             ))}
           </NativeSelect>
         </div>
-        <div className="min-w-0 flex-1 basis-64">
+        <div className="min-w-0 flex-1 basis-64" data-dashboard-field="maturity">
           <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
             سررسید
           </p>
@@ -2341,9 +2350,17 @@ function BullCallSpreadView({
           </div>
         </div>
         <div className="w-52 max-w-full">
-          <StrategyFilterInput groupedInteger label="سقف زیان مورد قبول (ریال)" value={riskBudgetInput} onChange={onRiskBudgetChange} suffix="ریال" />
+          <StrategyFilterInput groupedInteger label="بودجه سرمایه (ریال)" value={riskBudgetInput} onChange={onRiskBudgetChange} suffix="ریال" />
         </div>
-        <div className="flex min-w-0 flex-wrap gap-2">
+
+      </div>
+</DashboardInputs>
+<DashboardWorkspace>
+<DashboardSummary layout="metrics" quote={<DashboardMarketQuote
+  label={`آخرین معامله ${normalizePersian(selectedUnderlying)}`}
+  value={formatNumber(activeBook?.last)}
+  details={<> زمان بازار {formatMarketTime(activeBook?.marketTime)} </>}
+/>}>
           <MiniStatCard label="اسپرد فعال" value={activeCount} tone="green" />
           <MiniStatCard
             label="منتخب"
@@ -2355,8 +2372,8 @@ function BullCallSpreadView({
             value={filteredStrategyData.length}
             tone="slate"
           />
-        </div>
-      </div>
+        </DashboardSummary>
+<div className="dashboard-results">
 
       {bookError && (
         <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700">
@@ -2391,6 +2408,7 @@ function BullCallSpreadView({
                 {markedTable.getRowModel().rows.map((row) => (
                   <TableRow
                     key={row.id}
+                    aria-selected={terminal ? sizingId === row.original.id : undefined}
                     className={
                       `${row.original.activeTrading ? 'marked-table-row' : 'inactive-strategy-row'} cursor-pointer`
                     }
@@ -2416,6 +2434,7 @@ function BullCallSpreadView({
       )}
 
       <div className="strategy-table-panel mt-4">
+<DashboardResultsHeading />
         <TableHorizontalControls targetId="bull-call-table-scroll" />
         <StrategyTableSummary table={table} />
         {financialRequest && <AnalysisStatus updating={financialRefreshing} error={financialError} updatedAt={financialUpdatedAt} />}
@@ -2434,6 +2453,7 @@ function BullCallSpreadView({
                 {table.getRowModel().rows.map((row) => (
                   <TableRow
                     key={row.id}
+                    aria-selected={terminal ? sizingId === row.original.id : undefined}
                     className={
                       `${row.original.activeTrading ? '' : 'inactive-strategy-row'} cursor-pointer`
                     }
@@ -2457,6 +2477,7 @@ function BullCallSpreadView({
           </div>
         )}
       </div>
+</div></DashboardWorkspace>
     </section>
   );
 }
@@ -2492,8 +2513,9 @@ function ConversionView({
   activeBook: UnderlyingOrderBook | null;
   bookError: string;
 }) {
+  const terminal = useTerminalAppearance();
   const [orderId, setOrderId] = useState<string | null>(null);
-  const selectConversion = (id: string) => { setOrderId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+
   const onlyActive = useContext(OnlyActiveContext);
   const collateral = useStrategyCollateral('conversion');
   const { filter: collateralFilter, holding: collateralHolding } = collateral;
@@ -2596,10 +2618,29 @@ function ConversionView({
         const minimumProfit = financialNumber(analysis.minimumProfit ?? analysis.profit);
         const maximumExtraPutProfit = financialNumber(analysis.maximumExtraPutProfit);
         const maximumProfit = financialNumber(analysis.maximumProfit ?? analysis.profit);
+        const showChart = () => { if (terminal) setOrderId(id); setChartConfig({
+                kind: 'conversion',
+                title: `Conversion · ${normalizePersian(call.ticker)} / ${normalizePersian(put.ticker)}`,
+                subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${call.maturityJalali || call.maturity}`,
+                spotPrice: underlyingReferencePrice,
+                capitalRequired: Number.isFinite(capitalRequired) ? capitalRequired : netInvestment,
+                daysToMaturity: call.daysToMaturity,
+                strike: call.strikePrice,
+                minimumProfit,
+                maximumExtraPutProfit,
+                totalEntryCost: netInvestment,
+                coveredUnits: financialNumber(analysis.coveredUnderlyingUnits),
+                extraPutUnits: financialNumber(analysis.extraPutUnits),
+                underlyingBuyFeeRate: financialNumber(analysis.underlyingBuyFeeRate),
+                settlementFeeRate: financialNumber(analysis.settlementFeeRate),
+                initialMargin: Number.isFinite(initialMargin) ? initialMargin : 0,
+                collateralInterest: analysis.collateral?.interest,
+              }); };
+
         return [
           {
             id,
-            showOrders: () => { setOrderId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); },
+            showOrders: () => { setOrderId(id); if (terminal) showChart(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
             callOption: call,
             putOption: put,
             activeTrading: analysis.activeTrading,
@@ -2634,25 +2675,7 @@ function ConversionView({
             maximumProfit,
             cashMarginRequired: analysis.cashMarginRequired === true,
             executableVolume: analysis.executableVolume,
-            showChart: () =>
-              setChartConfig({
-                kind: 'conversion',
-                title: `Conversion · ${normalizePersian(call.ticker)} / ${normalizePersian(put.ticker)}`,
-                subtitle: `${normalizePersian(selectedUnderlying)} · سررسید ${call.maturityJalali || call.maturity}`,
-                spotPrice: underlyingReferencePrice,
-                capitalRequired: Number.isFinite(capitalRequired) ? capitalRequired : netInvestment,
-                daysToMaturity: call.daysToMaturity,
-                strike: call.strikePrice,
-                minimumProfit,
-                maximumExtraPutProfit,
-                totalEntryCost: netInvestment,
-                coveredUnits: financialNumber(analysis.coveredUnderlyingUnits),
-                extraPutUnits: financialNumber(analysis.extraPutUnits),
-                underlyingBuyFeeRate: financialNumber(analysis.underlyingBuyFeeRate),
-                settlementFeeRate: financialNumber(analysis.settlementFeeRate),
-                initialMargin: Number.isFinite(initialMargin) ? initialMargin : 0,
-                collateralInterest: analysis.collateral?.interest,
-              }),
+            showChart,
             marked: markedIds.has(id),
             toggleMarked: () =>
               toggleMarked(id),
@@ -2665,6 +2688,7 @@ function ConversionView({
           b.ytmPercent - a.ytmPercent,
       );
   }, [
+    terminal,
     financialItems,
     collateralFilter,
     collateralHolding,
@@ -2694,6 +2718,7 @@ function ConversionView({
       budgetTotalInvestment: sizing?.totalInvestment ?? null,
       budgetRemaining: sizing?.remainingBudget ?? null };
   }), [strategyData, budgetActive, activeBook, investmentBudget, hasExistingUnderlying, conversionOwnedCostBasis, savedStock]);
+  const selectConversion = (id: string) => { setOrderId(id); if (terminal) { sizedStrategyData.find(item => item.id === id)?.showChart(); revealDashboardInspector(); } else window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const orderItem = orderId ? sizedStrategyData.find(item => item.id === orderId) : undefined;
   const markedStrategyData = useMemo(
     () => sizedStrategyData.filter((item) => item.marked),
@@ -2745,6 +2770,7 @@ function ConversionView({
           {currentTable.getRowModel().rows.map((row) => (
             <TableRow
               key={row.id}
+              aria-selected={terminal ? orderId === row.original.id : undefined}
               tabIndex={0}
               aria-label={`آماده‌سازی سفارش ${row.original.callTicker} و ${row.original.putTicker}`}
               onClick={(event) => { if (!(event.target as HTMLElement).closest('button, a')) selectConversion(row.original.id); }}
@@ -2781,7 +2807,7 @@ function ConversionView({
         underlyingAsk={activeBook?.ask ?? 0} underlyingAskVolume={activeBook?.askVolume ?? 0}
         ownsUnderlying={Boolean(savedStock || hasExistingUnderlying)} executableVolume={orderItem.executableVolume}
         collateralFilter={collateralFilter} collateralHolding={collateralHolding}
-        onClose={() => setOrderId(null)} />}
+        onClose={() => { setOrderId(null); if (terminal) setChartConfig(null); }} />}
       {chartConfig && (
         <StrategyPayoffChart
           config={chartConfig}
@@ -2801,21 +2827,11 @@ function ConversionView({
           <RefreshCw className="size-6" />
         </div>
         <h2 className="flex-1 text-2xl font-black tracking-tight">Conversion</h2>
-        <div className="text-left tabular-nums" dir="ltr">
-          <p className="text-[10px] text-muted-foreground">
-            {usesLastPrice ? 'آخرین معامله (برآورد)' : 'Ask خرید'}{' '}
-            {normalizePersian(selectedUnderlying)}
-          </p>
-          <p className="mt-1 text-2xl font-black">
-            {formatNumber(calculationUnderlyingPrice)}
-          </p>
-          <p className="mt-0.5 text-[9px] text-muted-foreground">
-            زمان بازار {formatMarketTime(activeBook?.marketTime)}
-          </p>
-        </div>
+
       </div>
 
-      {!savedStock && <button
+      <DashboardInputs>
+{!savedStock && <button
         type="button"
         className={`existing-underlying-toggle ${hasExistingUnderlying ? 'existing-underlying-toggle-active' : ''}`}
         aria-pressed={hasExistingUnderlying}
@@ -2843,8 +2859,8 @@ function ConversionView({
         </div>
       )}
 
-      <div className="mt-4 grid gap-3 lg:grid-cols-[220px_1fr_170px_130px_130px_auto] lg:items-end">
-        <div>
+      <div className="dashboard-input-grid">
+        <div data-dashboard-field="symbol">
           <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
             نماد
           </p>
@@ -2860,7 +2876,7 @@ function ConversionView({
             ))}
           </NativeSelect>
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0" data-dashboard-field="maturity">
           <p className="mb-1.5 text-[11px] font-bold text-muted-foreground">
             سررسید
           </p>
@@ -2904,7 +2920,15 @@ function ConversionView({
             setConversionPutContracts(Math.max(conversionCallContracts, Math.trunc(Number(event.target.value) || conversionCallContracts)));
           }} />
         </label>
-        <div className="flex min-w-0 flex-wrap gap-2">
+
+      </div>
+</DashboardInputs>
+<DashboardWorkspace>
+<DashboardSummary layout="metrics" quote={<DashboardMarketQuote
+  label={`${usesLastPrice ? 'آخرین معامله (برآورد)' : 'Ask خرید'} ${normalizePersian(selectedUnderlying)}`}
+  value={formatNumber(calculationUnderlyingPrice)}
+  details={<> زمان بازار {formatMarketTime(activeBook?.marketTime)} </>}
+/>}>
           <MiniStatCard label="کانورژن فعال" value={activeCount} tone="green" />
           <MiniStatCard
             label="منتخب"
@@ -2916,8 +2940,8 @@ function ConversionView({
             value={filteredStrategyData.length}
             tone="slate"
           />
-        </div>
-      </div>
+        </DashboardSummary>
+<div className="dashboard-results">
 
       <p className="mt-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">کف سود هزینهٔ پوت‌های مازاد را هم در نظر می‌گیرد. سود این پوت‌ها فقط در قیمت‌های پایین‌تر به نمودار اضافه می‌شود.{budgetActive && ' بودجه، نسبت فعلی Call/Put را به‌صورت یک بسته مقیاس می‌کند.'}</p>
 
@@ -2949,6 +2973,7 @@ function ConversionView({
       )}
 
       <div className="strategy-table-panel mt-4">
+<DashboardResultsHeading />
         <TableHorizontalControls targetId="conversion-table-scroll" />
         <StrategyTableSummary table={table} />
         {financialRequest && <AnalysisStatus updating={financialRefreshing} error={financialError} updatedAt={financialUpdatedAt} />}
@@ -2960,6 +2985,7 @@ function ConversionView({
           renderTable(table, 'conversion-table-scroll')
         )}
       </div>
+</div></DashboardWorkspace>
     </section>
   );
 }

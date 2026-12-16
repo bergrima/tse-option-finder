@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { dataFreshness, type FeedSource } from '@/lib/data-freshness';
 import { timingStore } from '@/lib/performance-metrics';
 
-const number = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 });
+const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const labels = { fresh: 'به‌روز', stale: 'داده قدیمی', failed: 'ارتباط نامطمئن', missing: 'در انتظار داده' };
 
 export function DataFreshness({ sources }: { sources: FeedSource[] }) {
@@ -35,9 +35,9 @@ export function PerformanceDetails() {
   const metrics = useSyncExternalStore(timingStore.subscribe, timingStore.getSnapshot, timingStore.getServerSnapshot);
   return <details className="mt-2 text-xs text-muted-foreground">
     <summary className="cursor-pointer">سرعت دریافت و محاسبه</summary>
-    <p className="my-2">زمان‌ها مربوط به همین نشست و حداکثر ۱۰۰ نمونهٔ اخیر هستند. دریافت دادهٔ تازه لزوماً به معنای انجام معاملهٔ جدید در بازار نیست.</p>
+    <p className="my-2">زمان‌ها مربوط به همین نشست و حداکثر 100 نمونهٔ اخیر هستند. دریافت دادهٔ تازه لزوماً به معنای انجام معاملهٔ جدید در بازار نیست.</p>
     {metrics.length ? <div className="overflow-x-auto"><table className="w-full max-w-2xl text-right tabular-nums">
-      <thead><tr>{['بخش', 'آخرین (میلی‌ثانیه)', 'میانه', 'صدک ۹۵', 'تعداد اجرا'].map(label => <th className="p-2" key={label}>{label}</th>)}</tr></thead>
+      <thead><tr>{['بخش', 'آخرین (میلی‌ثانیه)', 'میانه', 'صدک 95', 'تعداد اجرا'].map(label => <th className="p-2" key={label}>{label}</th>)}</tr></thead>
       <tbody>{metrics.map(metric => <tr key={metric.name}><td className="p-2">{metric.name}</td>
         {[metric.lastMs, metric.medianMs, metric.p95Ms, metric.count].map((value, i) => <td className="p-2" key={i}>{number.format(value)}</td>)}
       </tr>)}</tbody>
@@ -46,10 +46,9 @@ export function PerformanceDetails() {
 }
 
 export function AnalysisStatus({ updating, error, updatedAt }: { updating: boolean; error: string; updatedAt: string }) {
+  if (!updating && !error) return null;
   return <output className={`my-3 block rounded-lg border p-3 text-xs ${error ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 text-muted-foreground'}`}>
     {error ? `${updatedAt ? 'به‌روزرسانی محاسبه ناموفق بود؛ نتیجهٔ قبلی حفظ شده است.' : 'محاسبه ناموفق بود.'} ${error}`
-      : updating ? 'در حال به‌روزرسانی محاسبات…'
-      : updatedAt ? `محاسبه موفق · ${new Date(updatedAt).toLocaleTimeString('fa-IR')} · با ثابت ماندن ورودی‌ها، نتیجه دوباره استفاده می‌شود.`
-      : 'در انتظار محاسبه'}
+      : 'در حال به‌روزرسانی محاسبات…'}
   </output>;
 }

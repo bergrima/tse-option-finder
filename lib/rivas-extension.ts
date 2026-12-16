@@ -15,7 +15,7 @@ export type ExtensionConnection = 'checking' | 'connected' | 'outdated' | 'unava
 
 export function extensionVersionSupported(version?: string) {
   const match = version?.match(/^(\d+)\.(\d+)\.(\d+)$/);
-  return Boolean(match && Number(match[1]) === 1 && (Number(match[2]) > 2 || Number(match[2]) === 2 && Number(match[3]) >= 1));
+  return Boolean(match && Number(match[1]) === 1 && (Number(match[2]) > 2 || Number(match[2]) === 2 && Number(match[3]) >= 3));
 }
 
 export function requestExtension(type: 'rivas-ping' | 'rivas-prepare', order?: RivasOrder): Promise<ExtensionReply | null> {

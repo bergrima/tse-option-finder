@@ -1,5 +1,9 @@
 'use client';
 
+import { useState } from 'react';
+import { useTerminalAppearance } from '@/components/dashboard-appearance';
+import { OptionSelectionDetails } from '@/components/option-selection-details';
+
 import { GripVertical } from 'lucide-react';
 import type { OptionPair, OptionRow } from '@/domain/market';
 import { formatNumber } from '@/lib/format';
@@ -34,12 +38,16 @@ export function OptionChainTable({ pairs, underlyingPrice, closestStrike }: {
   underlyingPrice: number;
   closestStrike: number | null;
 }) {
+  const terminal = useTerminalAppearance();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = pairs.flatMap(pair => [pair.call, pair.put]).find(option => option?.id === selectedId);
   const putLayout = useColumnLayout('option-finder:columns:chain:put', putColumns.map(item => item.column.id));
   const callLayout = useColumnLayout('option-finder:columns:chain:call', callColumns.map(item => item.column.id));
   const orderedPuts = putLayout.sort(putColumns);
   const orderedCalls = callLayout.sort(callColumns);
 
   return <>
+    {terminal && selected && <OptionSelectionDetails option={selected} underlyingPrice={underlyingPrice} onClose={() => setSelectedId(null)} />}
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs text-muted-foreground" dir="rtl">
       <span>برای جابه‌جایی ستون‌ها، عنوانشان را داخل بخش کال یا پوت بکش. ترتیب انتخابی ذخیره می‌شود.</span>
       <Button variant="ghost" size="sm" onClick={() => { putLayout.reset(); callLayout.reset(); }}>ترتیب اولیه ستون‌ها</Button>
@@ -74,7 +82,10 @@ export function OptionChainTable({ pairs, underlyingPrice, closestStrike }: {
             const isAtm = pair.strikePrice === closestStrike;
             const callClass = underlyingPrice > pair.strikePrice ? 'call-itm' : '';
             const putClass = underlyingPrice < pair.strikePrice ? 'put-itm' : '';
-            return <TableRow key={pair.strikePrice} className={`chain-row ${isAtm ? 'atm-row' : ''}`}>
+            return <TableRow key={pair.strikePrice} className={`chain-row ${isAtm ? 'atm-row' : ''}`} tabIndex={terminal ? 0 : undefined}
+              aria-selected={terminal ? selectedId === pair.call?.id || selectedId === pair.put?.id : undefined}
+              onClick={terminal ? (event) => { if ((event.target as HTMLElement).closest('button, input, select, a')) return; const index = (event.target as HTMLElement).closest('td')?.cellIndex ?? orderedPuts.length; setSelectedId((index < orderedPuts.length ? pair.put ?? pair.call : pair.call ?? pair.put)?.id ?? null); } : undefined}
+              onKeyDown={terminal ? (event) => { if (event.key === 'Enter' && event.target === event.currentTarget) setSelectedId((pair.call ?? pair.put)?.id ?? null); } : undefined}>
               {orderedPuts.map(({ column }) => <SideCell key={`put.${column.id}`} field={column.id} option={pair.put}
                 underlyingPrice={underlyingPrice} className={putClass} />)}
               <TableCell className="strike-cell">{isAtm && <span className="atm-badge">ATM</span>}<span>{formatNumber(pair.strikePrice)}</span></TableCell>

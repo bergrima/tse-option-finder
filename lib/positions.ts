@@ -320,7 +320,7 @@ export function positionLegForEditing(position: OptionPosition, leg: PositionLeg
 
 export function validatePosition(position: OptionPosition, requireCollateral = false): string[] {
   const errors: string[] = [];
-  if (position.portfolioName !== undefined && (typeof position.portfolioName !== 'string' || position.portfolioName.trim().length > 100)) errors.push('نام سبد باید متن و حداکثر ۱۰۰ نویسه باشد.');
+  if (position.portfolioName !== undefined && (typeof position.portfolioName !== 'string' || position.portfolioName.trim().length > 100)) errors.push('نام سبد باید متن و حداکثر 100 نویسه باشد.');
   if (!position.name.trim() || !position.underlying.trim()) errors.push('عنوان موقعیت و دارایی پایه الزامی‌اند.');
   if (!Object.hasOwn(POSITION_STRATEGIES, position.strategy)) errors.push('استراتژی معتبر نیست.');
   if (position.strategy === 'hedged-bull-call-spread') {
@@ -593,7 +593,7 @@ export function expiryOutcome(position: OptionPosition, price: number, exerciseC
     const amount = units(leg);
     if (leg.kind === 'stock') {
       shares += sign(leg) * amount;
-      return { leg, exercised: false, cashflow: 0, exerciseCommission: 0, exerciseTax: 0, exerciseCost: 0, shares: sign(leg) * amount, value: sign(leg) * amount * price, action: `${leg.side === 'buy' ? 'نگهداری' : 'تعهد بازگرداندن'} ${amount.toLocaleString('fa-IR')} سهم` };
+      return { leg, exercised: false, cashflow: 0, exerciseCommission: 0, exerciseTax: 0, exerciseCost: 0, shares: sign(leg) * amount, value: sign(leg) * amount * price, action: `${leg.side === 'buy' ? 'نگهداری' : 'تعهد بازگرداندن'} ${amount.toLocaleString('en-US')} سهم` };
     }
     const intrinsic = Math.max(leg.kind === 'call' ? price - leg.strike : leg.strike - price, 0);
     const exercised = intrinsic > 0 || (exerciseCallsAtStrike && leg.kind === 'call' && price === leg.strike);
@@ -604,7 +604,7 @@ export function expiryOutcome(position: OptionPosition, price: number, exerciseC
     grossSharesRequired += Math.max(0, -shareChange);
     const action = !exercised
       ? price === leg.strike ? 'روی قیمت اعمال؛ فرض عدم اعمال (نتیجه قطعی نیست)' : 'خارج از پول؛ فرض انقضای بدون اعمال'
-      : `${shareChange > 0 ? 'دریافت' : 'تحویل'} ${amount.toLocaleString('fa-IR')} سهم؛ ${cash >= 0 ? 'دریافت وجه' : 'پرداخت وجه'}`;
+      : `${shareChange > 0 ? 'دریافت' : 'تحویل'} ${amount.toLocaleString('en-US')} سهم؛ ${cash >= 0 ? 'دریافت وجه' : 'پرداخت وجه'}`;
     return { leg, exercised, cashflow: cash, exerciseCommission: costs.commission, exerciseTax: costs.tax, exerciseCost: costs.total, shares: shareChange, value: sign(leg) * amount * intrinsic - costs.total, action };
   });
   const remainingStockValue = shares * price;

@@ -2,8 +2,11 @@ import * as React from 'react';
 import { Input as InputPrimitive } from '@base-ui/react/input';
 
 import { cn } from '@/lib/utils';
+import { toEnglishDigits } from '@/lib/format';
 
 function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
+  const numeric = type === 'number' || props.inputMode === 'numeric' || props.inputMode === 'decimal';
+  const displayNumber = (value: string) => toEnglishDigits(value).replaceAll('٫', '.').replaceAll('٬', ',');
   return (
     <InputPrimitive
       type={type}
@@ -13,6 +16,12 @@ function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
         className,
       )}
       {...props}
+      value={numeric && typeof props.value === 'string' ? displayNumber(props.value) : props.value}
+      defaultValue={numeric && typeof props.defaultValue === 'string' ? displayNumber(props.defaultValue) : props.defaultValue}
+      onChange={numeric && props.onChange ? (event) => {
+        event.currentTarget.value = displayNumber(event.currentTarget.value);
+        props.onChange?.(event);
+      } : props.onChange}
     />
   );
 }

@@ -1,5 +1,8 @@
 'use client';
 
+import { useTerminalAppearance } from '@/components/dashboard-appearance';
+import { EntryOrderPanel } from '@/components/entry-order-panel';
+
 import { useState } from 'react';
 import { Activity, GripVertical } from 'lucide-react';
 import type { OptionRow } from '@/domain/market';
@@ -13,10 +16,11 @@ import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 
 const labels = { ...chainColumnLabels, chart: 'چارت', strike: 'قیمت اعمال', breakEven: 'قیمت سربه‌سر', distance: 'فاصله تا سربه‌سر' };
-const columns = (['chart', 'ticker', 'strike', 'lastPrice', 'bid', 'bidRatio', 'ask', 'askRatio', 'breakEven', 'distance', 'volume', 'openInterest'] as const)
+const columns = (['chart', 'ticker', 'strike', 'bid', 'bidRatio', 'ask', 'askRatio', 'breakEven', 'distance', 'volume', 'openInterest'] as const)
   .map(id => ({ column: { id }, label: labels[id] }));
 
 export function LongCallTable({ rows, underlyingPrice }: { rows: OptionRow[]; underlyingPrice: number }) {
+  const terminal = useTerminalAppearance();
   const [chartId, setChartId] = useState<string | null>(null);
   const layout = useColumnLayout('option-finder:columns:long-call', columns.map(item => item.column.id));
   const ordered = layout.sort(columns);
@@ -24,6 +28,7 @@ export function LongCallTable({ rows, underlyingPrice }: { rows: OptionRow[]; un
   const selected = calls.find(option => option.id === chartId);
   const selectedMetrics = selected && longCallMetrics(selected.strikePrice, selected.ask, underlyingPrice);
   return <>
+    {terminal && selected && <EntryOrderPanel key={selected.id} option={selected} active={selected.ask > 0 && selected.askVolume > 0} onClose={() => setChartId(null)} />}
     {selected && selectedMetrics &&
       <StrategyPayoffChart
         config={{
@@ -45,7 +50,7 @@ export function LongCallTable({ rows, underlyingPrice }: { rows: OptionRow[]; un
       <Button variant="ghost" size="sm" onClick={layout.reset}>ترتیب اولیه ستون‌ها</Button>
     </div>
     <div id="chain-table-scroll" className="table-scroll chain-table-scroll max-h-[76vh]">
-      <Table className="chain-table min-w-[1250px] text-sm" dir="rtl">
+      <Table className="chain-table min-w-[1150px] text-sm" dir="rtl">
         <TableHeader className="chain-table-head"><TableRow className="chain-columns hover:bg-transparent">
           {ordered.map(({ column, label }) => <ChainHead key={column.id} {...layout.headerProps(column.id)}
             className="cursor-grab select-none" title="برای جابه‌جایی بکش؛ یا Alt و کلیدهای جهت چپ و راست را بزن">
@@ -55,7 +60,9 @@ export function LongCallTable({ rows, underlyingPrice }: { rows: OptionRow[]; un
         <TableBody>{calls.map(option => {
           const metrics = longCallMetrics(option.strikePrice, option.ask, underlyingPrice);
           const className = underlyingPrice > option.strikePrice ? 'call-itm' : '';
-          return <TableRow key={option.id} className="chain-row">{ordered.map(({ column }) => {
+          return <TableRow key={option.id} className="chain-row" tabIndex={terminal ? 0 : undefined} aria-selected={terminal ? chartId === option.id : undefined}
+            onClick={terminal ? (event) => { if (!(event.target as HTMLElement).closest('button, input, select, a')) setChartId(option.id); } : undefined}
+            onKeyDown={terminal ? (event) => { if (event.key === 'Enter' && event.target === event.currentTarget) setChartId(option.id); } : undefined}>{ordered.map(({ column }) => {
             const field = column.id;
             if (field === 'chart') return <TableCell key={field} className={`px-2 text-center ${className}`}>
               <button type="button" className="chart-button chart-button-blue" aria-label={`نمودار سود و زیان ${normalizePersian(option.ticker)}`}

@@ -1,5 +1,12 @@
 'use client';
 
+import { revealDashboardInspector } from '@/components/dashboard-inspector';
+import { EntryOrderPanel } from '@/components/entry-order-panel';
+
+import { useTerminalAppearance } from '@/components/dashboard-appearance';
+
+import { DashboardWorkspace, DashboardInputs, DashboardSummary, DashboardResultsHeading } from '@/components/dashboard-layout';
+
 import { TableHorizontalControls } from '@/components/table-horizontal-controls';
 
 import { DataFreshness } from '@/components/data-freshness';
@@ -56,7 +63,7 @@ const strategyAppearance = {
   conversion: { title: 'Conversion', icon: Layers3, hero: 'conversion-hero', color: 'strategy-icon-violet' },
   'bull-call-spread': { title: 'Bull Call Spread', icon: TrendingUp, hero: 'bull-call-hero', color: 'strategy-icon-blue' },
 };
-const number = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
+const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 function chartConfigFor(strategy: FinancialStrategy, item: StrategyOpportunity): StrategyChartConfig | null {
   const { primary, secondary, result } = item;
   const contracts = secondary ? `${primary.ticker} / ${secondary.ticker}` : primary.ticker;
@@ -128,7 +135,9 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
   const [search, setSearch] = useState('');
   const [expiry, setExpiry] = useState('');
   const [page, setPage] = useState(0);
+  const terminal = useTerminalAppearance();
   const [chartConfig, setChartConfig] = useState<StrategyChartConfig | null>(null);
+  const [selectedCoveredId, setSelectedCoveredId] = useState<string | null>(null);
   const [selectedConversionId, setSelectedConversionId] = useState<string | null>(null);
   const [selectedSpreadId, setSelectedSpreadId] = useState<string | null>(null);
   const collateral = useStrategyCollateral(strategy, keepStock);
@@ -288,7 +297,12 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
       underlyingCostBasis: selectedConversionOwnsStock ? savedStock?.unitCost ?? selectedConversion.result.underlyingReferencePrice ?? undefined : undefined,
       callContracts: selectedConversion.result.callContracts ?? 1, putContracts: selectedConversion.result.putContracts ?? 1 }) : null;
 
+  const selectedCovered = strategy === 'covered-call' ? items.find(item => item.primary.id === selectedCoveredId) : undefined;
   return <section className="strategy-wide px-3 py-5 sm:px-5 sm:py-7" dir="rtl">
+    {terminal && selectedCovered && <EntryOrderPanel key={selectedCovered.primary.id} option={selectedCovered.primary} active={selectedCovered.result.activeTrading} covered
+      underlyingAsk={selectedCovered.underlyingMarketAsk ?? 0} underlyingAskVolume={selectedCovered.underlyingAskVolume ?? 0}
+      ownsUnderlying={Boolean(savedStock || hasExistingPosition)} ownedUnits={savedStock?.available ?? Number(ownedUnderlyingUnits)}
+      collateralFilter={collateralFilter} collateralHolding={collateralHolding} onClose={() => { setSelectedCoveredId(null); setChartConfig(null); }} />}
     {selectedConversion?.secondary && <ConversionOrderPanel key={selectedConversionId}
       call={selectedConversion.primary} put={selectedConversion.secondary} active={selectedConversion.result.activeTrading}
       callQuantity={conversionBudgetActive ? conversionSizing?.callQuantity ?? 0 : selectedConversion.result.callContracts ?? 1}
@@ -296,11 +310,11 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
       underlyingAsk={selectedConversion.underlyingMarketAsk ?? 0} underlyingAskVolume={selectedConversion.underlyingAskVolume ?? 0}
       ownsUnderlying={selectedConversionOwnsStock} executableVolume={selectedConversion.result.executableVolume}
       collateralFilter={collateralFilter} collateralHolding={collateralHolding}
-      onClose={() => setSelectedConversionId(null)} />}
+      onClose={() => { setSelectedConversionId(null); if (terminal) setChartConfig(null); }} />}
     {chartConfig && <StrategyPayoffChart config={chartConfig} onClose={() => setChartConfig(null)} />}
     {selectedSpread?.secondary && <BullCallOrderPanel key={selectedSpreadId}
       long={selectedSpread.primary} short={selectedSpread.secondary} active={selectedSpread.result.activeTrading}
-      sizing={selectedSizing} budgetActive={Boolean(riskBudget?.trim())} onClose={() => setSelectedSpreadId(null)} />}
+      sizing={selectedSizing} budgetActive={Boolean(riskBudget?.trim())} onClose={() => { setSelectedSpreadId(null); if (terminal) setChartConfig(null); }} />}
     <button
       className="mb-4 inline-flex items-center gap-1 text-xs font-bold text-muted-foreground hover:text-blue-700"
       type="button"
@@ -312,15 +326,16 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
       <div className={`strategy-icon ${appearance.color}`}><StrategyIcon className="size-6" /></div>
       <h2 className="flex-1 text-2xl font-black tracking-tight">{appearance.title}</h2>
     </header>
-    <div className="mt-4 flex flex-wrap items-end gap-3">
+    <DashboardInputs>
+<div className="dashboard-input-grid">
       {!keepStock && strategy !== 'bull-call-spread' && <StrategyCollateralControls strategy={strategy} state={collateral} onChange={() => { setPage(0); setChartConfig(null); }} />}
-      <div className="w-56 max-w-full">
+      <div className="w-56 max-w-full" data-dashboard-field="symbol">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <label htmlFor="all-symbols-search" className="text-[11px] font-bold text-muted-foreground">نماد یا اختیار</label>
         </div>
         <Input id="all-symbols-search" className="h-10 bg-white" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} />
       </div>
-      <label className="grid w-44 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground">
+      <label className="grid w-44 max-w-full gap-1.5 text-[11px] font-bold text-muted-foreground" data-dashboard-field="maturity">
         سررسید
         <NativeSelect className="h-10 w-full bg-white" value={expiry} onChange={(event) => { setExpiry(event.target.value); setPage(0); }}>
           <NativeSelectOption value="">همه سررسیدها</NativeSelectOption>
@@ -328,7 +343,7 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
         </NativeSelect>
       </label>
       {strategy === 'bull-call-spread' && onRiskBudgetChange && <div className="w-52 max-w-full">
-        <StrategyFilterInput groupedInteger label="سقف زیان مورد قبول (ریال)" value={riskBudget ?? ''} onChange={(value) => { onRiskBudgetChange(value); setPage(0); }} suffix="ریال" />
+        <StrategyFilterInput groupedInteger label="بودجه سرمایه (ریال)" value={riskBudget ?? ''} onChange={(value) => { onRiskBudgetChange(value); setPage(0); }} suffix="ریال" />
       </div>}
       {strategy === 'conversion' && onInvestmentBudgetChange && <div className="w-56 max-w-full">
         <StrategyFilterInput groupedInteger label="مبلغ مورد نظر سرمایه‌گذاری (ریال)" value={investmentBudget ?? ''} onChange={(value) => { onInvestmentBudgetChange(value); setPage(0); }} suffix="ریال" />
@@ -362,18 +377,22 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
         تعداد سهم آزاد
         <Input id="all-conversion-owned-units" type="number" min={0} step={1} className="h-10 bg-white" value={ownedUnderlyingUnits} onChange={(event) => { setOwnedUnderlyingUnits(event.target.value); setPage(0); }} />
       </label>}
-      <div className="flex flex-wrap gap-2 sm:mr-auto">
+
+    </div>
+</DashboardInputs>
+<DashboardWorkspace>
+<DashboardSummary layout="metrics">
         <MiniStatCard label="نمادهای بررسی‌شده" value={new Set(items.map((item) => item.symbol)).size} tone="slate" />
         <MiniStatCard label={isSpread ? 'اسپرد فعال' : 'ترکیب فعال'} value={items.filter((item) => item.result.activeTrading).length} tone="green" />
         <MiniStatCard label="نتیجه فیلتر" value={filtered.length} tone="slate" />
-      </div>
-    </div>
+      </DashboardSummary>
+<div className="dashboard-results">
     <div className="mt-3">
       <DataFreshness sources={[{ label: 'دادهٔ مبنای نتایج پویش', fetchedAt: currentSnapshot?.fetchedAt ?? '', healthy: warnings.length === 0 }]} />
-      <p className="mt-2 text-xs text-muted-foreground">پویش همهٔ نمادها پس از پایان هر دور، با فاصلهٔ ۶۰ ثانیه تکرار می‌شود؛ زمان دریافت بالای صفحه مستقل از زمان دادهٔ این نتایج است.</p>
+      <p className="mt-2 text-xs text-muted-foreground">پویش همهٔ نمادها پس از پایان هر دور، با فاصلهٔ 60 ثانیه تکرار می‌شود؛ زمان دریافت بالای صفحه مستقل از زمان دادهٔ این نتایج است.</p>
     </div>
     {warnings.length > 0 && <details className="mt-3 rounded border border-amber-300 p-3 text-sm"><summary>{number.format(warnings.length)} نماد در این نوبت قابل محاسبه نبود</summary>{warnings.map(warning => <p key={warning}>{warning}</p>)}</details>}
-    <div className="strategy-table-panel mt-4">
+    <div className="strategy-table-panel mt-4"><DashboardResultsHeading />
       {loadingCurrentScope && <output className="block border-b bg-slate-50 px-3 py-2 text-xs text-muted-foreground">{progress || 'در حال بررسی نمادها…'}</output>}
       <TableHorizontalControls targetRef={scrollRef} step={350} compact className="all-opps-pan" />
       <div id="all-opportunities-table-scroll" className="table-scroll max-h-[66vh]" ref={scrollRef}>
@@ -384,12 +403,17 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
           ownedUnderlyingCostBasis: savedStock?.unitCost,
           page,
           setPage: changePage,
-          showChart: (item) => setChartConfig(chartConfigFor(strategy, item)),
-          selectConversion: (id) => { setSelectedConversionId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); },
-          selectBullCall: (id) => { setSelectedSpreadId(id); window.scrollTo({ top: 0, behavior: 'smooth' }); },
+          showChart: (item) => { setChartConfig(chartConfigFor(strategy, item)); if (terminal) {
+            if (strategy === 'covered-call') setSelectedCoveredId(item.primary.id);
+            else if (strategy === 'bull-call-spread') setSelectedSpreadId(`${item.primary.id}-${item.secondary?.id}`);
+            else setSelectedConversionId(`${item.primary.id}-${item.secondary?.id}`);
+          } },
+          selectConversion: (id) => { setSelectedConversionId(id); if (terminal) { const item = items.find(item => `${item.primary.id}-${item.secondary?.id}` === id); if (item) setChartConfig(chartConfigFor(strategy, item)); revealDashboardInspector(); } else window.scrollTo({ top: 0, behavior: 'smooth' }); },
+          selectBullCall: (id) => { setSelectedSpreadId(id); if (terminal) { const item = items.find(item => `${item.primary.id}-${item.secondary?.id}` === id); if (item) setChartConfig(chartConfigFor(strategy, item)); revealDashboardInspector(); } else window.scrollTo({ top: 0, behavior: 'smooth' }); },
         })}
       </div>
       {!loadingCurrentScope && filtered.length === 0 && <p className="p-8 text-center text-muted-foreground">فرصتی مطابق فیلترهای انتخابی پیدا نشد.</p>}
     </div>
+</div></DashboardWorkspace>
   </section>;
 }

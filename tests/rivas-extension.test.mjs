@@ -183,7 +183,7 @@ test('Bull Call Spread sell draft preserves the exact long call used as collater
   assert.equal((await worker.send({ type: 'rivas-prepare', order: { ...sell, collateralTicker: sell.ticker } }, finder)).ok, false);
 });
 
-function formPage({ ticker = order.ticker, side = 'buy', request = order, collateralQuantity = 20, stockQuantity = 20000, initialMethod = 'cash', ignoreMethodClick = false, confirmedSummary, submitSuffix = '' } = {}) {
+function formPage({ ticker = order.ticker, side = 'buy', request = order, collateralQuantity = 20, stockQuantity = 20000, initialMethod = 'cash', ignoreMethodClick = false, confirmedSummary, submitSuffix = '', hidden = false, resetPriceOnce = false, alwaysResetPrice = false, ignoreFirstOpen = false, searchScenario, runtimeFailure } = {}) {
   let nextPosition = 0;
   const geometry = new Map();
   class Element {
@@ -230,7 +230,7 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
     get value() { return this.current; }
     set value(value) { this.current = value; }
     focus() {}
-    dispatchEvent() {}
+    dispatchEvent(event) { this.onInput?.(event); }
   }
   const body = new Element();
   const form = new Element();
@@ -240,8 +240,16 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
   submit.kind = 'button';
   const price = new Input('قیمت (ریال)');
   const quantity = new Input('تعداد');
+  if (resetPriceOnce || alwaysResetPrice) price.onInput = () => { price.current = '0'; if (!alwaysResetPrice) price.onInput = null; };
   for (const child of [heading, price, quantity, submit]) form.appendChild(child);
   body.appendChild(form);
+  const opener = new Element(side === 'buy' ? 'خرید' : 'فروش');
+  opener.kind = 'button';
+  if (ignoreFirstOpen) {
+    body.children = [];
+    body.appendChild(opener);
+    opener.onClick = () => { if (opener.clickCount > 1) body.appendChild(form); };
+  }
   let collateralConfirm;
   let position;
   let otherPosition;
@@ -306,33 +314,181 @@ function formPage({ ticker = order.ticker, side = 'buy', request = order, collat
       return overlay.get(id);
     },
   };
+  const lifecycle = new Map();
+  const addEventListener = (name, callback) => lifecycle.set(name, callback);
   const document = {
     body, title: ticker, documentElement: body,
+    visibilityState: hidden ? 'hidden' : 'visible',
+    hasFocus: () => document.visibilityState === 'visible',
+    addEventListener,
     querySelectorAll: (selector) => body.querySelectorAll(selector),
     getElementById: () => null,
     elementFromPoint: (x) => geometry.get(x),
     createElement() { const element = new Element(); element.attachShadow = () => shadow; return element; },
   };
+  const searchRows = [];
+  if (searchScenario) {
+    body.children = [];
+    document.title = 'نماد قبلی';
+    const search = new Input('جستجوی نماد');
+    search.getBoundingClientRect = () => ({ left: 400, right: 540, top: 20, bottom: 60, width: 140, height: 40 });
+    body.appendChild(search);
+    const symbols = searchScenario === 'ambiguous' ? [ticker, ticker] : searchScenario === 'wrong' ? ['ضهرم9999'] : [ticker];
+    for (const [index, symbol] of symbols.entries()) {
+      const row = new Element();
+      const label = new Element();
+      // Separate text children reproduce a ticker split by styled spans.
+      label.appendChild(new Element(symbol.slice(0, -4)));
+      label.appendChild(new Element(symbol.slice(-4)));
+      row.appendChild(label);
+      row.appendChild(new Element('اختیار خرید - 1405/10/09 - 650'));
+      const top = 65 + index * 75;
+      row.getBoundingClientRect = () => ({ left: 10, right: 550, top, bottom: top + 70, width: 540, height: 70 });
+      label.getBoundingClientRect = () => ({ left: 430, right: 530, top, bottom: top + 25, width: 100, height: 25 });
+      // Pointer events are handled by the enclosing result row.
+      geometry.set(480, row);
+      geometry.set(280, row);
+      row.onClick = () => { document.title = ticker; body.children = [form]; };
+      searchRows.push(row);
+      body.appendChild(row);
+    }
+    if (searchScenario === 'ambiguous') {
+      // Distinct rows each receive hit tests at their own vertical position.
+      document.elementFromPoint = (x, y) => searchRows.find(row => {
+        const rect = row.getBoundingClientRect();
+        return y >= rect.top && y <= rect.bottom;
+      }) ?? geometry.get(x);
+    }
+  }
   const consumed = [];
   let clock = Date.now();
   const draft = { ...request, id: 'fixture', expiresAt: clock + 60_000 };
   let rivasListener;
+  let interval;
+  const tick = async () => { clock += 350; await interval?.(); };
+  const runtime = {
+    id: 'fixture-extension',
+    onMessage: { addListener(callback) { rivasListener = callback; } },
+    sendMessage(message) {
+      if (runtimeFailure === 'throw') throw new Error('Extension context invalidated.');
+      if (runtimeFailure === 'reject') return Promise.reject(new Error('Extension context invalidated.'));
+      if (message.type === 'rivas-pending') return Promise.resolve({ draft });
+      if (message.type === 'rivas-consume') consumed.push(message.id);
+      return Promise.resolve({ ok: true });
+    },
+  };
   runInNewContext(formSource, {
-    document, HTMLElement: Element, HTMLInputElement: Input,
+    document, window: { addEventListener }, HTMLElement: Element, HTMLInputElement: Input,
     getComputedStyle: () => ({ visibility: 'visible' }), Event,
     Date: { now: () => clock },
-    setInterval: () => 1, clearInterval() {}, setTimeout: (callback, delay) => { clock += delay; callback(); },
-    chrome: { runtime: {
-      onMessage: { addListener(callback) { rivasListener = callback; } },
-      async sendMessage(message) {
-        if (message.type === 'rivas-pending') return { draft };
-        if (message.type === 'rivas-consume') consumed.push(message.id);
-        return { ok: true };
-      },
-    } },
+    setInterval(callback) { interval = callback; queueMicrotask(() => void tick()); return 1; },
+    clearInterval() { interval = null; }, setTimeout: (callback, delay) => { clock += delay; callback(); },
+    chrome: { runtime },
   });
-  return { price, quantity, submit, consumed, methodRadios, position, otherPosition, collateralConfirm, collateralSummary, overlay, rivasListener };
+  return { price, quantity, submit, opener, searchRows, consumed, methodRadios, position, otherPosition, collateralConfirm, collateralSummary, overlay, rivasListener, tick,
+    invalidate() { runtime.id = undefined; },
+    activate() { document.visibilityState = 'visible'; lifecycle.get('visibilitychange')(); lifecycle.get('focus')(); },
+  };
 }
+
+test('invalidated extension messaging handles synchronous throws and Promise rejections', async () => {
+  for (const runtimeFailure of ['throw', 'reject']) {
+    const page = formPage({ runtimeFailure });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(page.overlay.get('status').textContent, /همین تب ریواس و تب داشبورد را تازه‌سازی کن/);
+    assert.equal(page.overlay.get('retry').disabled, true);
+    assert.equal(page.price.value, '0');
+    assert.equal(page.quantity.value, '0');
+    assert.deepEqual(page.consumed, []);
+    assert.equal(page.submit.clickCount, 0);
+  }
+});
+
+test('extension reload stops a queued draft before any further form interactions', async () => {
+  const page = formPage({ hidden: true });
+  await new Promise(resolve => setImmediate(resolve));
+  page.invalidate();
+  await page.tick();
+  page.activate();
+  await page.tick();
+  assert.match(page.overlay.get('status').textContent, /تازه‌سازی کن/);
+  assert.equal(page.price.value, '0');
+  assert.equal(page.quantity.value, '0');
+  assert.deepEqual(page.consumed, []);
+  assert.equal(page.submit.clickCount, 0);
+});
+
+test('a draft received in a background tab waits and fills after activation in the same window', async () => {
+  const page = formPage({ hidden: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.price.value, '0');
+  assert.equal(page.quantity.value, '0');
+  assert.deepEqual(page.consumed, []);
+  page.activate();
+  await page.tick();
+  assert.equal(page.price.value, '500');
+  assert.equal(page.quantity.value, '20');
+  assert.deepEqual(page.consumed, ['fixture']);
+  assert.equal(page.submit.clickCount, 0);
+  page.activate();
+  await page.tick();
+  assert.deepEqual(page.consumed, ['fixture']);
+});
+
+test('a form reset during tab activation retries field entry without submitting', async () => {
+  const page = formPage({ resetPriceOnce: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(page.consumed, []);
+  await page.tick();
+  assert.equal(page.price.value, '500');
+  assert.equal(page.quantity.value, '20');
+  assert.deepEqual(page.consumed, ['fixture']);
+  assert.equal(page.submit.clickCount, 0);
+});
+
+test('a dropped open-form click is retried once the page can handle it', async () => {
+  const page = formPage({ ignoreFirstOpen: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.opener.clickCount, 1);
+  for (let i = 0; i < 6; i++) await page.tick();
+  assert.equal(page.opener.clickCount, 2);
+  assert.deepEqual(page.consumed, ['fixture']);
+  assert.equal(page.submit.clickCount, 0);
+});
+
+test('a wide Rivas search result with split ticker text and a non-clickable label is selected', async () => {
+  const page = formPage({ searchScenario: 'wide' });
+  await new Promise(resolve => setImmediate(resolve));
+  await page.tick();
+  assert.equal(page.searchRows[0].clickCount, 1);
+  await page.tick();
+  assert.equal(page.price.value, '500');
+  assert.equal(page.quantity.value, '20');
+  assert.deepEqual(page.consumed, ['fixture']);
+  assert.equal(page.submit.clickCount, 0);
+});
+
+test('search never selects a different ticker or ambiguous duplicate results', async () => {
+  for (const searchScenario of ['wrong', 'ambiguous']) {
+    const page = formPage({ searchScenario });
+    await new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 6; i++) await page.tick();
+    assert.ok(page.searchRows.every(row => row.clickCount === 0));
+    assert.deepEqual(page.consumed, []);
+    assert.equal(page.submit.clickCount, 0);
+  }
+});
+
+test('persistent field resets stop after three attempts and focus does not restart a failed draft', async () => {
+  const page = formPage({ alwaysResetPrice: true });
+  await new Promise(resolve => setImmediate(resolve));
+  for (let i = 0; i < 4; i++) await page.tick();
+  assert.match(page.overlay.get('status').textContent, /تأیید نشد/);
+  page.activate();
+  await page.tick();
+  assert.deepEqual(page.consumed, []);
+  assert.equal(page.submit.clickCount, 0);
+});
 
 test('the Rivas content script acknowledges an incoming draft', () => {
   const page = formPage({ ticker: 'نماد دیگر' });
@@ -382,6 +538,10 @@ test('insufficient position quantity is never confirmed as completed collateral'
   assert.equal(page.collateralConfirm.clickCount, 0);
   assert.equal(page.submit.clickCount, 0);
   assert.deepEqual(page.consumed, []);
+  page.activate();
+  await page.tick();
+  assert.equal(page.position.clickCount, 1);
+  assert.equal(page.collateralConfirm.clickCount, 0);
 });
 
 test('Conversion drafts preserve explicit stock, option and cash collateral and reject invalid combinations', async () => {

@@ -92,6 +92,13 @@ test('portable packaging excludes local credentials, runtime caches and personal
   for (const path of ['Start.cmd', 'Update.cmd', 'runtime-manifest.json', 'scripts/bootstrap-windows.ps1', 'backend/requirements.txt', '.env.example', 'public/favicon.svg']) assert.equal(sourceFileAllowed(path), true, path);
 });
 
+test('portable source includes every tracked file so clean releases stay clean after extraction', async () => {
+  const result = await runCommand('git', ['ls-files', '-z'], { cwd: process.cwd() });
+  assert.equal(result.code, 0, result.stderr);
+  const omitted = result.stdout.split('\0').filter(path => path && !sourceFileAllowed(path));
+  assert.deepEqual(omitted, [], 'Tracked files omitted from the ZIP would appear deleted and block stable updates.');
+});
+
 test('reused packaging stages remove retired source files but preserve runtime caches and reject traversal', async t => {
   const folder = await temporary(t);
   const source = join(folder, 'source');

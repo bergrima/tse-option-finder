@@ -57,20 +57,20 @@ export function PositionsBackup({ ledger, onRestore }: {
   }, [ledger.positions, ledger.history]);
   const basketCount = preview ? new Set([...preview.ledger.positions, ...preview.ledger.history.map(item => item.position)]
     .map(positionPortfolioName).filter(Boolean)).size : 0;
-  const fmt = (value: number) => value.toLocaleString('fa-IR');
+  const fmt = (value: number) => value.toLocaleString('en-US');
 
   return <details className="my-4 rounded-xl border border-slate-200 bg-white p-4">
     <summary className="cursor-pointer text-sm font-bold">پشتیبان‌گیری و بازیابی موقعیت‌ها</summary>
     <p className="my-3 text-xs leading-6 text-muted-foreground">فایل شامل تمام موقعیت‌های فعال، تاریخچه، سبدها و اطلاعات تضمین است. روی دستگاهت دانلود می‌شود و به سرور ارسال نمی‌شود. اطلاعات همچنان در همین مرورگر ذخیره می‌شوند.</p>
-    <p className="my-2 text-xs leading-6 text-muted-foreground">در اجرای محلی، ۲۰ نسخهٔ آخر پشتیبان خودکار در پوشهٔ دادهٔ کاربر (در ویندوز: %LOCALAPPDATA%\OptionFinder\Backups) نگهداری می‌شود؛ مستقل از پوشهٔ نصب و داده‌های مرورگر. فایل‌ها رمزگذاری نشده‌اند؛ برای انتقال به دستگاه دیگر، پشتیبان را دانلود کن و در جای امن نگه دار. استفاده از مرورگر یا پروفایل دیگر، اطلاعات قبلی را خودکار وارد نمی‌کند.</p>
-    {diskFiles[0] && <p className="my-2 text-xs">آخرین پشتیبان خودکار: {new Date(diskFiles[0].createdAt).toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' })}</p>}
+    <p className="my-2 text-xs leading-6 text-muted-foreground">در اجرای محلی، 20 نسخهٔ آخر پشتیبان خودکار در پوشهٔ دادهٔ کاربر (در ویندوز: %LOCALAPPDATA%\OptionFinder\Backups) نگهداری می‌شود؛ مستقل از پوشهٔ نصب و داده‌های مرورگر. فایل‌ها رمزگذاری نشده‌اند؛ برای انتقال به دستگاه دیگر، پشتیبان را دانلود کن و در جای امن نگه دار. استفاده از مرورگر یا پروفایل دیگر، اطلاعات قبلی را خودکار وارد نمی‌کند.</p>
+    {diskFiles[0] && <p className="my-2 text-xs">آخرین پشتیبان خودکار: {new Date(diskFiles[0].createdAt).toLocaleString('fa-IR-u-nu-latn', { timeZone: 'Asia/Tehran' })}</p>}
     {diskReady && diskFiles.length === 0 && <output className="my-2 block text-xs">سرویس پشتیبان خودکار آماده است؛ پس از ثبت اطلاعات، نسخهٔ دیسک ذخیره می‌شود.</output>}
     {lastExport && <p className="my-2 text-xs">آخرین آماده‌سازی دانلود در این نشست: {lastExport}</p>}
     {diskError && <output className="my-2 block text-xs text-amber-700">{diskError}</output>}
     {diskFiles.length > 0 && <div className="my-3 flex flex-wrap items-center gap-2">
       <select aria-label="نسخهٔ پشتیبان خودکار" className="max-w-full rounded border p-2 text-xs" value={selectedDiskFile} onChange={event => setSelectedDiskFile(event.target.value)}>
         <option value="">آخرین پشتیبان خودکار</option>
-        {diskFiles.map(file => <option key={file.name} value={file.name}>{new Date(file.createdAt).toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' })}</option>)}
+        {diskFiles.map(file => <option key={file.name} value={file.name}>{new Date(file.createdAt).toLocaleString('fa-IR-u-nu-latn', { timeZone: 'Asia/Tehran' })}</option>)}
       </select>
       <Button variant="outline" disabled={busy} onClick={async () => {
         setBusy(true);
@@ -87,7 +87,7 @@ export function PositionsBackup({ ledger, onRestore }: {
         try {
           const raw = window.localStorage.getItem(POSITION_STORAGE_KEY);
           download(raw ?? ledger);
-          setLastExport(new Date().toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' }));
+          setLastExport(new Date().toLocaleString('fa-IR-u-nu-latn', { timeZone: 'Asia/Tehran' }));
           setNotice('فایل پشتیبان برای دانلود آماده شد. آن را در جای مطمئن نگه دار.'); setError('');
         } catch { setError('خواندن اطلاعات برای تهیهٔ پشتیبان ممکن نشد.'); }
       }}>دانلود پشتیبان کامل</Button>
@@ -106,7 +106,7 @@ export function PositionsBackup({ ledger, onRestore }: {
           if (!file) return;
           setPreview(null); setConfirmed(false); setError(''); setNotice(''); setBusy(true); setMode('merge');
           try {
-            if (file.size > 10 * 1024 * 1024) throw new Error('حجم فایل باید حداکثر ۱۰ مگابایت باشد.');
+            if (file.size > 10 * 1024 * 1024) throw new Error('حجم فایل باید حداکثر 10 مگابایت باشد.');
             const restored = decodePositionBackup(await file.text());
             setPreview({ name: file.name, ledger: restored });
           } catch (reason) {

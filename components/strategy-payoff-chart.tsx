@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { DashboardInspectorItem, useEmbeddedInspector } from '@/components/dashboard-inspector';
+
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CircleDollarSign, X } from 'lucide-react';
 import { bullCallPayoffAt, type BullCallPayoff } from '@/lib/hedged-bull-call-spread';
 import { fixedIncomeOpportunityCost } from '@/lib/positions';
@@ -73,8 +75,8 @@ export type StrategyChartConfig = StrategyChartBase & (
     }
 );
 
-const faNumber = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 });
-const faDecimal = new Intl.NumberFormat('fa-IR', {
+const faNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const faDecimal = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
@@ -82,6 +84,7 @@ const faDecimal = new Intl.NumberFormat('fa-IR', {
 const WIDTH = 760;
 const HEIGHT = 360;
 const PLOT = { left: 62, right: 24, top: 28, bottom: 52 };
+const EMBEDDED_PLOT = { left: 65, right: 18, top: 26, bottom: 48 };
 
 function formatMoney(value: number) {
   if (!Number.isFinite(value)) return '—';
@@ -178,10 +181,18 @@ export function StrategyPayoffChart({
   controls?: ReactNode;
   unavailable?: string;
 }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const embedded = useEmbeddedInspector();
+  const width = embedded ? 420 : WIDTH;
+  const height = embedded ? 300 : HEIGHT;
+  const plot = embedded ? EMBEDDED_PLOT : PLOT;
+  const Frame = embedded ? 'section' : 'dialog';
   const [hoverPrice, setHoverPrice] = useState<number | null>(null);
   const chartId = useId().replaceAll(':', '');
 
   useEffect(() => {
+    if (embedded) return;
+    closeRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
@@ -192,7 +203,7 @@ export function StrategyPayoffChart({
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [onClose]);
+  }, [onClose, embedded]);
 
   const chart = useMemo(() => {
     const referencePrices = [config.spotPrice];
@@ -241,17 +252,17 @@ export function StrategyPayoffChart({
     const span = Math.max(rawMax - rawMin, Math.max(Math.abs(rawMax), Math.abs(rawMin)) * 0.35, 1);
     const yMin = rawMin - span * 0.14;
     const yMax = rawMax + span * 0.14;
-    const plotLeft = config.kind === 'bull-call-spread' && config.hedge ? 96 : PLOT.left;
-    const plotWidth = WIDTH - plotLeft - PLOT.right;
-    const plotHeight = HEIGHT - PLOT.top - PLOT.bottom;
+    const plotLeft = config.kind === 'bull-call-spread' && config.hedge ? 96 : plot.left;
+    const plotWidth = width - plotLeft - plot.right;
+    const plotHeight = height - plot.top - plot.bottom;
     const x = (value: number) => plotLeft + ((value - xMin) / (xMax - xMin)) * plotWidth;
-    const y = (value: number) => PLOT.top + ((yMax - value) / (yMax - yMin)) * plotHeight;
+    const y = (value: number) => plot.top + ((yMax - value) / (yMax - yMin)) * plotHeight;
     const path = points
       .map((point, index) => `${index === 0 ? 'M' : 'L'} ${x(point.price).toFixed(2)} ${y(point.payoff).toFixed(2)}`)
       .join(' ');
     const areaPath = `${path} L ${x(xMax)} ${y(0)} L ${x(xMin)} ${y(0)} Z`;
     return { points, xMin, xMax, yMin, yMax, x, y, path, areaPath, plotLeft, plotWidth, plotHeight };
-  }, [config]);
+  }, [config, width, height, plot]);
 
   const hovered = hoverPrice !== null
     ? (() => {
@@ -283,22 +294,24 @@ export function StrategyPayoffChart({
     : config.kind === 'bull-call-spread' ? config.shortStrike : null;
 
   return (
-    <dialog
-      open
+    <DashboardInspectorItem kind="chart"><Frame
+      {...(!embedded ? { open: true } : {})}
+      data-embedded={embedded || undefined}
       className="payoff-modal-backdrop"
-      aria-labelledby={`payoff-title-${chartId}`}
+      aria-label={embedded ? config.title : undefined}
+      aria-labelledby={embedded ? undefined : `payoff-title-${chartId}`}
     >
       <section className="payoff-modal">
-        <header className="payoff-modal-head">
+        {!embedded && <header className="payoff-modal-head">
           <div>
             <div className="payoff-eyebrow"><CircleDollarSign className="size-4" /> نمودار سود و زیان در سررسید</div>
             <h3 id={`payoff-title-${chartId}`}>{config.title}</h3>
             <p>{config.subtitle}</p>
           </div>
-          <button type="button" className="payoff-close" onClick={onClose} aria-label="بستن نمودار" autoFocus>
+          <button type="button" className="payoff-close" onClick={onClose} aria-label="بستن نمودار" ref={closeRef}>
             <X className="size-5" />
           </button>
-        </header>
+        </header>}
 
         {controls}
         {unavailable ? (
@@ -322,7 +335,7 @@ export function StrategyPayoffChart({
           مبنای این نمودار قیمت اعمال پوت است؛ سربه‌سر = قیمت اعمال + هزینهٔ بیمه با کارمزد خرید. هزینهٔ اعمال و مالیات در کف زیان لحاظ شده‌اند.
         </p>}
         <div className="payoff-chart-shell" dir="ltr">
-          <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} aria-label={`نمودار سود و زیان ${config.title}`}>
+          <svg viewBox={`0 0 ${width} ${height}`} aria-label={`نمودار سود و زیان ${config.title}`}>
             <defs>
               <linearGradient id={`profit-fill-${chartId}`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0" stopColor="#10b981" stopOpacity="0.3" />
@@ -332,24 +345,24 @@ export function StrategyPayoffChart({
                 <stop offset="0" stopColor="#fb7185" stopOpacity="0.03" />
                 <stop offset="1" stopColor="#fb7185" stopOpacity="0.26" />
               </linearGradient>
-              <clipPath id={`profit-clip-${chartId}`}><rect x={chart.plotLeft} y={PLOT.top} width={chart.plotWidth} height={Math.max(0, zeroY - PLOT.top)} /></clipPath>
-              <clipPath id={`loss-clip-${chartId}`}><rect x={chart.plotLeft} y={zeroY} width={chart.plotWidth} height={Math.max(0, HEIGHT - PLOT.bottom - zeroY)} /></clipPath>
+              <clipPath id={`profit-clip-${chartId}`}><rect x={chart.plotLeft} y={plot.top} width={chart.plotWidth} height={Math.max(0, zeroY - plot.top)} /></clipPath>
+              <clipPath id={`loss-clip-${chartId}`}><rect x={chart.plotLeft} y={zeroY} width={chart.plotWidth} height={Math.max(0, height - plot.bottom - zeroY)} /></clipPath>
             </defs>
 
             {yTicks.map((tick) => (
               <g key={tick}>
-                <line x1={chart.plotLeft} x2={WIDTH - PLOT.right} y1={chart.y(tick)} y2={chart.y(tick)} className="payoff-grid-line" />
+                <line x1={chart.plotLeft} x2={width - plot.right} y1={chart.y(tick)} y2={chart.y(tick)} className="payoff-grid-line" />
                 <text x={chart.plotLeft - 10} y={chart.y(tick) + 4} className="payoff-axis-label" textAnchor="end">{faNumber.format(Math.round(tick))}</text>
               </g>
             ))}
             {xTicks.map((tick) => (
               <g key={tick}>
-                <line x1={chart.x(tick)} x2={chart.x(tick)} y1={PLOT.top} y2={HEIGHT - PLOT.bottom} className="payoff-grid-line payoff-grid-line-x" />
-                <text x={chart.x(tick)} y={HEIGHT - PLOT.bottom + 23} className="payoff-axis-label" textAnchor="middle">{faNumber.format(Math.round(tick))}</text>
+                <line x1={chart.x(tick)} x2={chart.x(tick)} y1={plot.top} y2={height - plot.bottom} className="payoff-grid-line payoff-grid-line-x" />
+                <text x={chart.x(tick)} y={height - plot.bottom + 23} className="payoff-axis-label" textAnchor="middle">{faNumber.format(Math.round(tick))}</text>
               </g>
             ))}
 
-            <line x1={chart.plotLeft} x2={WIDTH - PLOT.right} y1={zeroY} y2={zeroY} className="payoff-zero-line" />
+            <line x1={chart.plotLeft} x2={width - plot.right} y1={zeroY} y2={zeroY} className="payoff-zero-line" />
             <path d={chart.areaPath} fill={`url(#profit-fill-${chartId})`} clipPath={`url(#profit-clip-${chartId})`} />
             <path d={chart.areaPath} fill={`url(#loss-fill-${chartId})`} clipPath={`url(#loss-clip-${chartId})`} />
             <path d={chart.path} className="payoff-line payoff-line-profit" clipPath={`url(#profit-clip-${chartId})`} />
@@ -357,30 +370,44 @@ export function StrategyPayoffChart({
 
             {strikeMarkers.map((marker, index) => (
               <g key={`${marker.label}-${marker.value}`}>
-                <line x1={chart.x(marker.value)} x2={chart.x(marker.value)} y1={PLOT.top} y2={HEIGHT - PLOT.bottom} className={`payoff-marker payoff-marker-${index}`} />
-                <text x={chart.x(marker.value)} y={PLOT.top + 13 + index * 16} className="payoff-marker-label" textAnchor="middle">{marker.label}</text>
+                <line x1={chart.x(marker.value)} x2={chart.x(marker.value)} y1={plot.top} y2={height - plot.bottom} className={`payoff-marker payoff-marker-${index}`} />
+                <text x={chart.x(marker.value)} y={plot.top + 13 + index * 16} className="payoff-marker-label" textAnchor="middle">{marker.label}</text>
               </g>
             ))}
             {config.spotPrice > 0 && (
               <g>
-                <line x1={chart.x(config.spotPrice)} x2={chart.x(config.spotPrice)} y1={PLOT.top} y2={HEIGHT - PLOT.bottom} className="payoff-spot-line" />
-                <text x={chart.x(config.spotPrice)} y={HEIGHT - PLOT.bottom - 8} className="payoff-spot-label" textAnchor="middle">{spotLabel}</text>
+                <line x1={chart.x(config.spotPrice)} x2={chart.x(config.spotPrice)} y1={plot.top} y2={height - plot.bottom} className="payoff-spot-line" />
+                <text x={chart.x(config.spotPrice)} y={height - plot.bottom - 8} className="payoff-spot-label" textAnchor="middle">{spotLabel}</text>
               </g>
             )}
 
             {hovered && (
               <g>
-                <line x1={chart.x(hovered.price)} x2={chart.x(hovered.price)} y1={PLOT.top} y2={HEIGHT - PLOT.bottom} className="payoff-hover-line" />
+                <line x1={chart.x(hovered.price)} x2={chart.x(hovered.price)} y1={plot.top} y2={height - plot.bottom} className="payoff-hover-line" />
                 <circle cx={chart.x(hovered.price)} cy={chart.y(hovered.payoff)} r="6" className={hovered.payoff >= 0 ? 'payoff-dot-profit' : 'payoff-dot-loss'} />
               </g>
             )}
+            {/* oxlint-disable jsx-a11y/prefer-tag-over-role -- This slider is the SVG plot itself, not a separate input bar. */}
             <rect
               x={chart.plotLeft}
-              y={PLOT.top}
+              y={plot.top}
               width={chart.plotWidth}
               height={chart.plotHeight}
               fill="transparent"
               className="payoff-hit-area"
+              role="slider" tabIndex={0} aria-label="بررسی قیمت روی نمودار"
+              aria-valuemin={chart.xMin} aria-valuemax={chart.xMax}
+              aria-valuenow={Math.max(chart.xMin, Math.min(chart.xMax, hoverPrice ?? config.spotPrice))}
+              onKeyDown={(event) => {
+                const current = hoverPrice ?? config.spotPrice;
+                const step = (chart.xMax - chart.xMin) / 100;
+                if (event.key === 'Home') setHoverPrice(chart.xMin);
+                else if (event.key === 'End') setHoverPrice(chart.xMax);
+                else if (['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp'].includes(event.key)) {
+                  setHoverPrice(Math.max(chart.xMin, Math.min(chart.xMax, current + (['ArrowRight', 'ArrowUp'].includes(event.key) ? step : -step))));
+                } else return;
+                event.preventDefault();
+              }}
               onPointerMove={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
@@ -392,15 +419,12 @@ export function StrategyPayoffChart({
               }}
               onPointerLeave={() => setHoverPrice(null)}
             />
+            {/* oxlint-enable jsx-a11y/prefer-tag-over-role */}
           </svg>
 
           {hovered && (
             <div
-              className={`payoff-tooltip ${hovered.x > WIDTH * 0.7 ? 'payoff-tooltip-before' : 'payoff-tooltip-after'} ${hovered.y < PLOT.top + 82 ? 'payoff-tooltip-below' : 'payoff-tooltip-above'}`}
-              style={{
-                left: `${(hovered.x / WIDTH) * 100}%`,
-                top: `${(hovered.y / HEIGHT) * 100}%`,
-              }}
+              className="payoff-tooltip payoff-tooltip-below-chart"
             >
               <div className="payoff-tooltip-row">
                 <span>قیمت دارایی پایه:</span>
@@ -443,7 +467,7 @@ export function StrategyPayoffChart({
                     <span>فاصله تا حداکثر بازده:</span>
                     <strong dir="ltr">
 
-                      {maxReturnPrice === null ? '۰٫۰۰٪' : formatSignedPercent(percentDistance(maxReturnPrice, hovered.price))}
+                      {maxReturnPrice === null ? '0.00٪' : formatSignedPercent(percentDistance(maxReturnPrice, hovered.price))}
                     </strong>
                   </div>}
                   {config.kind === 'protective-put' && <div className="payoff-tooltip-row">
@@ -472,6 +496,6 @@ export function StrategyPayoffChart({
         </>
         )}
       </section>
-    </dialog>
+    </Frame></DashboardInspectorItem>
   );
 }

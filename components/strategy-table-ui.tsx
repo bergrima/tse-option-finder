@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { normalizeNumericInput } from '@/lib/format';
 import { parseColumnFilter, type ColumnFilter, type ColumnFilterKind } from '@/lib/column-filter';
-const number = new Intl.NumberFormat('fa-IR');
+const number = new Intl.NumberFormat('en-US');
 
 export function StrategyFilterSummary({ filters, count, label = 'فیلترهای فعال', onClearAll }: {
   filters: { id: string; label: string; value: ColumnFilter; clear: () => void }[];
@@ -15,10 +15,10 @@ export function StrategyFilterSummary({ filters, count, label = 'فیلترها�
   label?: string;
   onClearAll?: () => void;
 }) {
+  if (filters.length === 0) return null;
   return <div className="strategy-filter-summary" aria-label={label} aria-live="polite">
     <strong>{label}</strong>
     <span>{number.format(count)} نتیجه</span>
-    {filters.length === 0 && <span className="font-normal">فیلتر ستونی فعالی نیست.</span>}
     {filters.map((filter) => <button type="button" key={filter.id} onClick={filter.clear} aria-label={`حذف فیلتر ${filter.label}`}>
       {filter.label} <bdi>{filter.value.expression}</bdi> <X size={13} aria-hidden="true" />
     </button>)}

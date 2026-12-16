@@ -28,11 +28,11 @@ const book = {
   assetKind: 'stock',
 };
 
-assert.equal(formatJalaliMaturity('2026/11/07', ''), '۱۴۰۵/۰۸/۱۶');
-assert.equal(formatJalaliMaturity('2026/11/15', ''), '۱۴۰۵/۰۸/۲۴');
-assert.equal(formatJalaliMaturity('2026/12/20', ''), '۱۴۰۵/۰۹/۲۹');
-assert.equal(formatJalaliMaturity('2027/01/17', ''), '۱۴۰۵/۱۰/۲۷');
-assert.equal(formatJalaliMaturity('', '1405/08/16'), '۱۴۰۵/۰۸/۱۶');
+assert.equal(formatJalaliMaturity('2026/11/07', ''), '1405/08/16');
+assert.equal(formatJalaliMaturity('2026/11/15', ''), '1405/08/24');
+assert.equal(formatJalaliMaturity('2026/12/20', ''), '1405/09/29');
+assert.equal(formatJalaliMaturity('2027/01/17', ''), '1405/10/27');
+assert.equal(formatJalaliMaturity('', '1405/08/16'), '1405/08/16');
 assert.equal(formatJalaliMaturity('bad date', ''), '—');
 assert.equal(intraday.minutes, 10 * 60);
 assert.equal(isOptionTradingSession(Date.parse('2026-11-07T05:29:00Z')), false);

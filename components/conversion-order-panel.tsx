@@ -1,5 +1,7 @@
 'use client';
 
+import { DashboardInspectorItem } from '@/components/dashboard-inspector';
+
 import { verifyOptionOrder, verifyUnderlyingOrder } from '@/lib/verify-order-quote';
 import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
@@ -78,7 +80,7 @@ export function ConversionOrderPanel({ call, put, active, callQuantity, putQuant
     }
   }
 
-  return <section className="mt-4 rounded-xl border border-border bg-card p-4 scroll-mt-24" aria-label="آماده‌سازی سفارش کانورژن">
+  return <DashboardInspectorItem kind="orders"><section className="mt-4 rounded-xl border border-border bg-card p-4 scroll-mt-24" aria-label="آماده‌سازی سفارش کانورژن">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-bold">کانورژن انتخاب‌شده · {normalizePersian(call.ticker)} / {normalizePersian(put.ticker)}</h3>
       <Button variant="ghost" size="sm" onClick={onClose}>بستن</Button>
@@ -89,20 +91,21 @@ export function ConversionOrderPanel({ call, put, active, callQuantity, putQuant
         const legReady = ready && (side !== 'sell' || Boolean(saleCollateral));
         return <button key={key} type="button" disabled={!legReady || sending || owned}
           onClick={() => void prepareOrder({ side, ticker: normalizePersian(ticker), price, quantity, ...(side === 'sell' && saleCollateral ? { collateral: saleCollateral } : {}) })}
-          className={`block rounded-lg border p-4 text-start transition-colors ${legReady && !sending && !owned ? 'cursor-pointer hover:bg-muted focus-visible:outline-2' : 'cursor-not-allowed opacity-50'} ${side === 'buy' ? 'border-emerald-500/50' : 'border-rose-500/50'}`}>
+          data-order-side={side} className={`trade-action-button block rounded-lg border p-4 text-start transition-colors ${legReady && !sending && !owned ? 'cursor-pointer hover:bg-muted focus-visible:outline-2' : 'cursor-not-allowed opacity-50'} ${side === 'buy' ? 'border-emerald-500/50' : 'border-rose-500/50'}`}>
           <div className="flex items-center justify-between gap-2"><strong>{label}</strong><ArrowUpRight className="size-4" /></div>
           <div className="mt-2 font-bold">{normalizePersian(ticker)}</div>
           <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
             <div><span className="text-xs text-muted-foreground">قیمت (ریال)</span><strong className="block">{owned ? '—' : formatNumber(price)}</strong></div>
             <div><span className="text-xs text-muted-foreground">{key === 'stock' ? 'تعداد واحد' : 'تعداد قرارداد'}</span><strong className="block">{formatNumber(quantity)}</strong></div>
           </div>
-          <small className="mt-3 block text-muted-foreground">{owned ? 'از دارایی موجود استفاده می‌شود؛ خرید مجدد لازم نیست.' : connection === 'connected' ? 'آماده‌سازی سفارش در ریواس' : 'اتصال به افزونه ریواس'}</small>
+          <small className="trade-action-connection mt-3 block text-muted-foreground">{owned ? 'از دارایی موجود استفاده می‌شود؛ خرید مجدد لازم نیست.' : connection === 'connected' ? 'آماده‌سازی سفارش در ریواس' : 'اتصال به افزونه ریواس'}</small>
           {side === 'sell' && <small className="mt-1 block text-muted-foreground">تضمین خودکار: {collateralLabel}</small>}
+        <span className="trade-action-cta" aria-hidden="true">آماده‌سازی در ریواس ↗</span>
         </button>;
       })}
     </div>
     {!ready && <p className="mt-2 text-sm text-muted-foreground">قیمت معتبر و حجم کافی برای همه پایه‌ها لازم است. تعداد قراردادها یا مبلغ سرمایه‌گذاری را بررسی کن.</p>}
     <p className="mt-2 text-xs text-muted-foreground">{connectionLabels[connection]} ثبت نهایی هر سفارش در ریواس انجام می‌شود.</p>
     <output aria-live="polite" className="mt-1 block text-xs">{status}</output>
-  </section>;
+  </section></DashboardInspectorItem>;
 }

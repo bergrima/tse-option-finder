@@ -31,7 +31,7 @@ export async function smokePortable(app) {
   if (git.code !== 0 || normalize(git.stdout) !== normalize(app)) throw new Error('Portable Git still points at the build machine.');
   const distribution = JSON.parse(await readFile(join(app, '.distribution.json'), 'utf8'));
   const status = await runCommand(paths.git, ['status', '--porcelain'], { cwd: app });
-  if (status.code !== 0 || !distribution.dirty && status.stdout) throw new Error('The clean release has unexpected local source changes.');
+  if (status.code !== 0 || !distribution.dirty && status.stdout) throw new Error(`The clean release has unexpected local source changes: ${(status.stderr || status.stdout).slice(-2000)}`);
   const backendPort = await unusedPort();
   const frontendPort = await unusedPort();
   const logPath = join(app, '.runtime', 'smoke.log');

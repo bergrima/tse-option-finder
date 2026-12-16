@@ -7,7 +7,7 @@ import { evaluateOpportunityAlarm, isAlarmQuoteFresh, type OpportunityAlarmState
 import { normalizePersian } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 
-const number = new Intl.NumberFormat('fa-IR');
+const number = new Intl.NumberFormat('en-US');
 const PERMISSION_EVENT = 'option-finder-notification-permission';
 function notificationPermission(): NotificationPermission | 'unsupported' {
   return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
@@ -193,7 +193,7 @@ export function ProtectivePutAlarm({ matches, scope, canArm, sourceHealthy, opti
     {permission === 'denied' && <p className="mt-1 text-xs text-muted-foreground">برای اعلان دسکتاپ، مجوز اعلان این سایت را در تنظیمات مرورگر باز کن؛ صدا و پیام داخل صفحه مستقل‌اند.</p>}
     {notice && <div role="alert" className="mt-3 rounded-lg border border-amber-400 bg-amber-50 p-3 text-amber-950">
       <strong>فرصت پیدا شد: {notice.tickers.join('، ')}</strong>
-      <span className="mr-2 text-xs">{new Date(notice.at).toLocaleTimeString('fa-IR', { timeZone: 'Asia/Tehran' })}</span>
+      <span className="mr-2 text-xs">{new Date(notice.at).toLocaleTimeString('fa-IR-u-nu-latn', { timeZone: 'Asia/Tehran' })}</span>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {availableNotice.map(item => <Button key={item.id} variant="outline" size="sm" onClick={() => onSelect(item.id)}>کارت سفارش {normalizePersian(item.option.ticker)}</Button>)}
         {availableNotice.length === 0 && <span className="text-xs">این فرصت اکنون در نتایج قابل‌سفارش نیست؛ قیمت و فیلترهای فعلی را بررسی کن.</span>}

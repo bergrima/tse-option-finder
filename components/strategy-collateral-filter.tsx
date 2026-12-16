@@ -6,7 +6,7 @@ import { StrategyFilterInput } from '@/components/strategy-table-ui';
 import { POSITION_COLLATERAL_LABELS, POSITION_STORAGE_KEY, restoreOptionPosition, type OptionPosition } from '@/lib/positions';
 import { availableCollateralHoldings, defaultStrategyCollateral, usesStrategyCollateralLeg, type CollateralStrategy, type StrategyCollateralFilter } from '@/lib/strategy-collateral';
 
-const number = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
+const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const emptyPositions: OptionPosition[] = [];
 type CollateralPreferences = {
   filters: Partial<Record<CollateralStrategy, StrategyCollateralFilter>>;
