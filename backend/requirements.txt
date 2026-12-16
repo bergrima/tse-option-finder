@@ -1,4 +1,4 @@
 -c constraints.txt
 fastapi==0.168.1
 pydantic==2.11.9
-uvicorn[standard]==0.37.0
+uvicorn[standard]==0.56.0
