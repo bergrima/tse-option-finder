@@ -1,15 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { OptionRow } from '@/domain/market';
 import type { sizeBullCallByMaxLoss } from '@/lib/bull-call-risk-sizing';
 import { formatNumber, normalizePersian } from '@/lib/format';
+import { useRivasConnection } from '@/hooks/use-rivas-connection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 import { verifyOptionOrder } from '@/lib/verify-order-quote';
-import { checkExtension, connectionLabels, requestExtension, type ExtensionConnection } from '@/lib/rivas-extension';
+import { checkExtension, connectionLabels, requestExtension } from '@/lib/rivas-extension';
 
 export function BullCallOrderPanel({ long, short, active, sizing, budgetActive, onClose }: {
   long: OptionRow;
@@ -21,16 +22,9 @@ export function BullCallOrderPanel({ long, short, active, sizing, budgetActive, 
 }) {
   const [manualQuantity, setManualQuantity] = useState('1');
   const [status, setStatus] = useState('');
-  const [connection, setConnection] = useState<ExtensionConnection>('checking');
+  const [connection, setConnection] = useRivasConnection();
   const extensionConnected = connection === 'connected';
   const [sending, setSending] = useState(false);
-  useEffect(() => {
-    let mounted = true;
-    void checkExtension().then((result) => {
-      if (mounted) setConnection(result);
-    });
-    return () => { mounted = false; };
-  }, []);
   const depth = Math.floor(Math.min(long.askVolume, short.bidVolume));
   const quantity = budgetActive ? sizing?.quantity ?? 0 : Number(manualQuantity);
   const ready = active && Number.isSafeInteger(quantity) && quantity > 0 &&

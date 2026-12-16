@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Activity, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
+import { Activity, ArrowLeft, ShieldCheck } from 'lucide-react';
 import { columnFilteringFeature, createColumnHelper, createFilteredRowModel, createSortedRowModel, rowSortingFeature, tableFeatures, useTable } from '@tanstack/react-table';
 import type { OptionRow, UnderlyingOrderBook } from '@/domain/market';
 import { formatJalaliMaturity } from '@/lib/strike-reach';
@@ -13,6 +13,8 @@ import { StrategyFilterSummary, StrategySortControls, TradingStatusBadge } from 
 import { columnFilterKind, filterColumnRow, type ColumnFilter } from '@/lib/column-filter';
 import { useColumnLayout } from '@/hooks/use-column-layout';
 import { useSymbolColumnFilters } from '@/hooks/use-symbol-filters';
+import { parseNumericInput } from '@/lib/format';
+import { TableHorizontalControls } from '@/components/table-horizontal-controls';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
@@ -53,7 +55,7 @@ const protectivePutColumns = protectivePutColumn.columns([
 ]);
 
 function numeric(value: string) {
-  const result = Number(value.replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit))).replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))).replace(/[٬,\s]/g, '').replace('٫', '.'));
+  const result = parseNumericInput(value);
   return Number.isFinite(result) ? result : 0;
 }
 
@@ -188,10 +190,7 @@ export function ProtectivePut({
           <div className="p-8 text-center text-sm text-muted-foreground">برای این نماد Put مناسب در دو اعمال بالا و پایین قیمت پایه پیدا نشد.</div>
         ) : (
           <>
-          <div className="table-pan-controls" aria-label="حرکت افقی جدول">
-            <button type="button" aria-label="حرکت جدول به راست" onClick={() => document.getElementById('protective-put-table-scroll')?.scrollBy({ left: 350, behavior: 'smooth' })}><ArrowRight size={15} /></button>
-            <button type="button" aria-label="حرکت جدول به چپ" onClick={() => document.getElementById('protective-put-table-scroll')?.scrollBy({ left: -350, behavior: 'smooth' })}><ArrowLeft size={15} /></button>
-          </div>
+          <TableHorizontalControls targetId="protective-put-table-scroll" step={350} compact />
           <div id="protective-put-table-scroll" className="table-scroll max-h-[66vh]">
             <Table className="strategy-fit-table">
               <TableHeader className="strategy-table-head"><TableRow className="hover:bg-transparent">

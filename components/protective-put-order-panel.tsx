@@ -1,12 +1,13 @@
 'use client';
 
 import { verifyOptionOrder, verifyUnderlyingOrder } from '@/lib/verify-order-quote';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { UnderlyingOrderBook } from '@/domain/market';
 import { protectivePutOrderDrafts, type ProtectivePutResult } from '@/lib/protective-put';
 import { formatNumber, normalizePersian } from '@/lib/format';
-import { checkExtension, connectionLabels, requestExtension, type ExtensionConnection } from '@/lib/rivas-extension';
+import { checkExtension, connectionLabels, requestExtension } from '@/lib/rivas-extension';
+import { useRivasConnection } from '@/hooks/use-rivas-connection';
 import { Button } from '@/components/ui/button';
 
 export function ProtectivePutOrderPanel({ result, assetVolume, book, onClose }: {
@@ -15,14 +16,9 @@ export function ProtectivePutOrderPanel({ result, assetVolume, book, onClose }: 
   book: UnderlyingOrderBook | null;
   onClose: () => void;
 }) {
-  const [connection, setConnection] = useState<ExtensionConnection>('checking');
+  const [connection, setConnection] = useRivasConnection();
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState('');
-  useEffect(() => {
-    let mounted = true;
-    void checkExtension().then(value => { if (mounted) setConnection(value); });
-    return () => { mounted = false; };
-  }, []);
   const { legs, reasons } = protectivePutOrderDrafts(result, assetVolume, book);
 
   async function prepareOrder(key: string) {

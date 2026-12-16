@@ -6,6 +6,9 @@ import { HedgedBullCallSpread } from '@/components/hedged-bull-call-spread';
 import { ConversionOrderPanel } from '@/components/conversion-order-panel';
 import { BullCallOrderPanel } from '@/components/bull-call-order-panel';
 import { ProtectivePut } from '@/components/protective-put';
+import { usePersistedMarks } from '@/hooks/use-persisted-marks';
+import { StrategiesView } from '@/components/strategies-view';
+import { TableHorizontalControls } from '@/components/table-horizontal-controls';
 import { OptionChainTable } from '@/components/option-chain-table';
 import { LongCallTable } from '@/components/long-call-table';
 import { MiniStatCard, MoneynessBadge, StrategyFilterInput, StrategyFilterSummary, StrategySortControls, StrategyToggle, TradingStatusBadge } from '@/components/strategy-table-ui';
@@ -84,7 +87,7 @@ import { sizeBullCallByMaxLoss } from '@/lib/bull-call-risk-sizing';
 import { sizeConversionByInvestment } from '@/lib/conversion-sizing';
 import { fetchDeduped } from '@/lib/api-client';
 import { formatJalaliMaturity } from '@/lib/strike-reach';
-import { formatNumber, formatPercent, formatSignedPercent, formatYtm as formatSharedYtm, normalizePersian, percentDistance } from '@/lib/format';
+import { formatNumber, formatPercent, formatSignedPercent, formatYtm as formatSharedYtm, normalizePersian } from '@/lib/format';
 import {
   StrategyPayoffChart,
   type StrategyChartConfig,
@@ -108,32 +111,6 @@ function isStrategyView(view: unknown): view is FinancialStrategy {
 }
 
 const LIVE_REFRESH_INTERVAL_MS = 1_000;
-
-type MarkedOpportunity = {
-  id: string;
-  strategy: FinancialStrategy | 'hedged-bull-call-spread';
-  strategyLabel: string;
-  underlying: string;
-  maturity: string;
-  maturityGregorian: string;
-  daysToMaturity: number;
-  primaryTicker: string;
-  secondaryTicker?: string;
-  primaryStrike: number;
-  secondaryStrike?: number;
-  activeTrading: boolean;
-  executableVolume: number;
-  breakEven: number;
-  maxReturnPercent: number;
-  ytmPercent: number;
-  hedgePercent: number;
-  distanceToMaxProfitPercent: number;
-  maxLoss?: number;
-  riskReward?: number;
-  hasExistingUnderlying?: boolean;
-  hedgeSettings?: { capital: number } & ({ dailyRate: number } | { annualRate: number });
-  capturedAt: string;
-};
 
 type CollateralColumns = {
   collateralCapital: number;
@@ -246,12 +223,10 @@ const decimal = new Intl.NumberFormat('fa-IR', {
   maximumFractionDigits: 2,
 });
 
-const MARKED_OPPORTUNITIES_KEY = 'option-finder:marked-opportunities';
 const COVERED_CALL_MARKS_KEY = 'option-finder:covered-call-marks';
 const BULL_CALL_MARKS_KEY = 'option-finder:bull-call-spread-marks';
 const HEDGED_BULL_CALL_MARKS_KEY = 'option-finder:hedged-bull-call-spread-marks';
 const CONVERSION_MARKS_KEY = 'option-finder:conversion-marks';
-const MARKS_CHANGED_EVENT = 'option-finder:marks-changed';
 
 function formatYtm(value: number) {
   return formatSharedYtm(value, false);
@@ -264,61 +239,6 @@ function formatMarketTime(value: number | undefined) {
     .replace(/^(\d{2})(\d{2})(\d{2})$/, '$1:$2:$3');
 }
 
-function readMarkedOpportunities() {
-  try {
-    const saved = window.localStorage.getItem(MARKED_OPPORTUNITIES_KEY);
-    const values = saved ? (JSON.parse(saved) as unknown) : [];
-    return Array.isArray(values)
-      ? values.filter((item): item is MarkedOpportunity =>
-          item != null &&
-          (isStrategyView(item.strategy) || item.strategy === 'hedged-bull-call-spread'),
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeMarkedOpportunities(values: MarkedOpportunity[]) {
-  window.localStorage.setItem(MARKED_OPPORTUNITIES_KEY, JSON.stringify(values));
-  window.dispatchEvent(new Event(MARKS_CHANGED_EVENT));
-}
-
-function usePersistedMarks(storageKey: string) {
-  const [markedIds, setMarkedIds] = useState<Set<string>>(() => new Set());
-
-  useEffect(() => {
-    const refresh = () => setMarkedIds(new Set(readStringArray(storageKey)));
-    refresh();
-    window.addEventListener(MARKS_CHANGED_EVENT, refresh);
-    return () => window.removeEventListener(MARKS_CHANGED_EVENT, refresh);
-  }, [storageKey]);
-
-  const toggleMarked = useCallback(
-    (id: string, opportunity: MarkedOpportunity) => {
-      try {
-        const next = new Set(readStringArray(storageKey));
-        const wasMarked = next.has(id);
-        if (wasMarked) next.delete(id);
-        else next.add(id);
-        window.localStorage.setItem(storageKey, JSON.stringify([...next]));
-        const savedOpportunities = readMarkedOpportunities();
-        const withoutCurrent = savedOpportunities.filter(
-          (item) => !(item.id === id && item.strategy === opportunity.strategy),
-        );
-        writeMarkedOpportunities(
-          wasMarked ? withoutCurrent : [...withoutCurrent, opportunity],
-        );
-      } catch {
-        // Ignore unavailable browser storage.
-      }
-    },
-    [storageKey],
-  );
-
-  return { markedIds, toggleMarked };
-}
-
 function MarkableHedgedBullCallSpread(
   props: Omit<ComponentProps<typeof HedgedBullCallSpread>, 'markedIds' | 'onToggleMark'>,
 ) {
@@ -327,31 +247,7 @@ function MarkableHedgedBullCallSpread(
     <HedgedBullCallSpread
       {...props}
       markedIds={markedIds}
-      onToggleMark={(item, capital, dailyRate, spot) => {
-        const { id, long, short } = item;
-        toggleMarked(id, {
-          id,
-          strategy: 'hedged-bull-call-spread',
-          strategyLabel: 'Hedged Bull Call Spread',
-          underlying: long.underlying,
-          maturity: long.maturityJalali || long.maturity,
-          maturityGregorian: long.maturity,
-          daysToMaturity: long.daysToMaturity,
-          primaryTicker: long.ticker,
-          secondaryTicker: short.ticker,
-          primaryStrike: long.strikePrice,
-          secondaryStrike: short.strikePrice,
-          activeTrading: item.active,
-          executableVolume: item.marketCapacity,
-          breakEven: Number.NaN,
-          maxReturnPercent: (item.maxProfit / capital) * 100,
-          ytmPercent: item.maxReturnYtm,
-          hedgePercent: Number.NaN,
-          distanceToMaxProfitPercent: percentDistance(short.strikePrice, spot),
-          hedgeSettings: { capital, dailyRate },
-          capturedAt: new Date().toISOString(),
-        });
-      }}
+      onToggleMark={(item) => toggleMarked(item.id)}
     />
   );
 }
@@ -1463,19 +1359,6 @@ export default function Home() {
   );
 }
 
-function readStringArray(storageKey: string): string[] {
-  try {
-    const saved = window.localStorage.getItem(storageKey);
-    const values = saved ? (JSON.parse(saved) as unknown) : [];
-    return Array.isArray(values) &&
-      values.every((value) => typeof value === 'string')
-      ? (values as string[])
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 function StrategyTableHeader<T extends RowData>({ table, layout, marked = false, onSort, filterScope = '' }: {
   filterScope?: string;
   table: ReactTable<typeof coveredCallFeatures, T>;
@@ -1609,10 +1492,10 @@ function AllSymbolsTable<T extends { id: string; activeTrading: boolean; marked:
 }
 
 function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPosition, ownedUnderlyingCostBasis, page, setPage, showChart, selectBullCall, selectConversion, riskBudget, investmentBudget, keepStock }: AllSymbolsResults & { strategy: FinancialStrategy; riskBudget: string; investmentBudget: string; keepStock: boolean }) {
-  const { storageKey, layoutKey, strategyLabel } = {
-    'covered-call': { storageKey: COVERED_CALL_MARKS_KEY, layoutKey: 'option-finder:columns:covered-call', strategyLabel: 'Covered Call' },
-    'bull-call-spread': { storageKey: BULL_CALL_MARKS_KEY, layoutKey: 'option-finder:columns:bull-call', strategyLabel: 'Bull Call Spread' },
-    conversion: { storageKey: CONVERSION_MARKS_KEY, layoutKey: 'option-finder:columns:conversion', strategyLabel: 'Conversion' },
+  const { storageKey, layoutKey } = {
+    'covered-call': { storageKey: COVERED_CALL_MARKS_KEY, layoutKey: 'option-finder:columns:covered-call' },
+    'bull-call-spread': { storageKey: BULL_CALL_MARKS_KEY, layoutKey: 'option-finder:columns:bull-call' },
+    conversion: { storageKey: CONVERSION_MARKS_KEY, layoutKey: 'option-finder:columns:conversion' },
   }[strategy];
   const { markedIds, toggleMarked } = usePersistedMarks(storageKey);
   const pagination = { layoutKey, page, setPage };
@@ -1624,7 +1507,7 @@ function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPo
   ];
 
   function commonRow(item: StrategyOpportunity) {
-    const { primary, secondary, result } = item;
+    const { result } = item;
     const id = opportunityId(item);
     const breakEven = financialNumber(strategy === 'conversion' ? result.totalNetInvestment ?? result.netInvestment : result.breakEven);
     const maxReturnPercent = financialNumber(strategy === 'conversion' ? result.returnOnCommittedCapitalPercent ?? result.returnPercent : result.maxReturnPercent);
@@ -1641,17 +1524,7 @@ function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPo
       maxLoss, riskReward, activeTrading: result.activeTrading, inactiveReasons: result.inactiveReasons,
       executableVolume: result.executableVolume, marked: markedIds.has(id),
       showChart: () => showChart(item),
-      toggleMarked: () => toggleMarked(id, {
-        id, strategy, strategyLabel, underlying: item.symbol, maturity: item.expiry,
-        maturityGregorian: primary.maturity, daysToMaturity: item.days,
-        primaryTicker: primary.ticker, secondaryTicker: secondary?.ticker,
-        primaryStrike: primary.strikePrice, secondaryStrike: secondary?.strikePrice,
-        activeTrading: result.activeTrading, executableVolume: result.executableVolume,
-        breakEven, maxReturnPercent, ytmPercent, hedgePercent, distanceToMaxProfitPercent,
-        maxLoss: strategy === 'bull-call-spread' ? maxLoss : undefined,
-        riskReward: strategy === 'bull-call-spread' ? riskReward : undefined,
-        hasExistingUnderlying: hasExistingPosition, capturedAt: new Date().toISOString(),
-      }),
+      toggleMarked: () => toggleMarked(id),
     };
   }
 
@@ -1729,89 +1602,6 @@ function AllSymbolsStrategyTable({ strategy, items, filteredItems, hasExistingPo
     }] : [];
   });
   return <AllSymbolsTable {...pagination} columns={budgetActive ? [...allConversionColumns, ...conversionBudgetColumns] : allConversionColumns} tableClassName={budgetActive ? 'conversion-budget-table' : ''} data={data} onSelectRow={(row) => selectConversion(row.id)} />;
-}
-
-function StrategiesView({
-  onOpenCoveredCall,
-  onOpenBullCallSpread,
-  onOpenHedgedBullCallSpread,
-  onOpenConversion,
-  onOpenProtectivePut,
-  onOpenLongCall,
-}: {
-  onOpenCoveredCall: () => void;
-  onOpenBullCallSpread: () => void;
-  onOpenHedgedBullCallSpread: () => void;
-  onOpenConversion: () => void;
-  onOpenProtectivePut: () => void;
-  onOpenLongCall: () => void;
-}) {
-  const strategies = [
-    {
-      name: 'Long Call',
-      tone: 'blue',
-      payoff: 'M 10 56 H 64 L 154 10',
-      onOpen: onOpenLongCall,
-    },
-    {
-      name: 'Covered Call',
-      tone: 'emerald',
-      payoff: 'M 10 61 L 92 22 V 27 H 154',
-      onOpen: onOpenCoveredCall,
-    },
-    {
-      name: 'Bull Call Spread',
-      tone: 'blue',
-      payoff: 'M 10 56 H 48 V 59 L 105 17 V 24 H 154',
-      onOpen: onOpenBullCallSpread,
-    },
-    {
-      name: 'Hedged Bull Call Spread',
-      tone: 'amber',
-      payoff: 'M 10 42 H 48 V 45 L 105 10 V 16 H 154',
-      onOpen: onOpenHedgedBullCallSpread,
-    },
-    {
-      name: 'Protective Put',
-      tone: 'blue',
-      payoff: 'M 10 52 H 58 L 154 10',
-      onOpen: onOpenProtectivePut,
-    },
-    {
-      name: 'Conversion',
-      tone: 'violet',
-      payoff: 'M 10 28 H 154',
-      onOpen: onOpenConversion,
-    },
-  ];
-  return (
-    <section className="mx-auto max-w-[1320px] px-4 py-7 sm:px-6 sm:py-10">
-      <h2 className="mb-5 text-2xl font-black tracking-tight sm:mb-6 sm:text-3xl">
-        استراتژی‌های اختیار معامله
-      </h2>
-
-      <div className="strategy-grid">
-        {strategies.map(({ name, tone, payoff, onOpen }) => (
-          <button key={name} type="button" className="strategy-card" data-tone={tone} onClick={onOpen}>
-            <span className="strategy-card-name" dir="ltr">{name}</span>
-            <svg className="strategy-card-chart" viewBox="0 0 164 72" aria-hidden="true">
-              <title>نمای شماتیک سود و زیان سررسید</title>
-              <defs>
-                <linearGradient id={`strategy-preview-${tone}`} x2="0" y2="1" x1="0" y1="0">
-                  <stop stopColor="currentColor" stopOpacity=".22" />
-                  <stop offset="1" stopColor="currentColor" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              <path d="M 10 14 H 154 M 10 26 H 154 M 10 52 H 154 M 10 64 H 154 M 48 8 V 64 M 105 8 V 64" fill="none" stroke="currentColor" opacity=".10" />
-              <path d={`${payoff} V 64 H 10 Z`} fill={`url(#strategy-preview-${tone})`} />
-              <path d="M 10 40 H 154" fill="none" stroke="currentColor" strokeDasharray="3 3" opacity=".32" />
-              <path d={payoff} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        ))}
-      </div>
-    </section>
-  );
 }
 
 function CoveredCallView({
@@ -1964,26 +1754,7 @@ function CoveredCallView({
               }),
             marked: markedIds.has(option.id),
             toggleMarked: () =>
-              toggleMarked(option.id, {
-                id: option.id,
-                strategy: 'covered-call',
-                strategyLabel: 'Covered Call',
-                underlying: selectedUnderlying,
-                maturity: option.maturityJalali || option.maturity,
-                maturityGregorian: option.maturity,
-                daysToMaturity: option.daysToMaturity,
-                primaryTicker: option.ticker,
-                primaryStrike: option.strikePrice,
-                activeTrading: analysis.activeTrading,
-                executableVolume: analysis.executableVolume,
-                breakEven,
-                maxReturnPercent,
-                ytmPercent,
-                hedgePercent,
-                distanceToMaxProfitPercent,
-                hasExistingUnderlying: Boolean(savedStock || hasExistingUnderlying),
-                capturedAt: new Date().toISOString(),
-              }),
+              toggleMarked(option.id),
           },
         ];
       })
@@ -1997,9 +1768,7 @@ function CoveredCallView({
     financialItems,
     collateralFilter,
     collateralHolding,
-    hasExistingUnderlying,
     markedIds,
-    savedStock,
     selectedRows,
     selectedUnderlying,
     toggleMarked,
@@ -2409,29 +2178,7 @@ function BullCallSpreadView({
           showChart: () => setChartCombinationId(combinationId),
           marked: markedIds.has(combinationId),
           toggleMarked: () =>
-            toggleMarked(combinationId, {
-              id: combinationId,
-              strategy: strategyKey,
-              strategyLabel,
-              underlying: selectedUnderlying,
-              maturity: longCall.maturityJalali || longCall.maturity,
-              maturityGregorian: longCall.maturity,
-              daysToMaturity: longCall.daysToMaturity,
-              primaryTicker: longCall.ticker,
-              secondaryTicker: shortCall.ticker,
-              primaryStrike: longCall.strikePrice,
-              secondaryStrike: shortCall.strikePrice,
-              activeTrading: analysis.activeTrading,
-              executableVolume: analysis.executableVolume,
-              breakEven,
-              maxReturnPercent,
-              ytmPercent,
-              hedgePercent,
-              distanceToMaxProfitPercent,
-              maxLoss,
-              riskReward,
-              capturedAt: new Date().toISOString(),
-            }),
+            toggleMarked(combinationId),
         },
       ];
     });
@@ -2448,7 +2195,6 @@ function BullCallSpreadView({
     markedIds,
     selectedRows,
     selectedUnderlying,
-    strategyKey,
     strategyLabel,
     toggleMarked,
   ]);
@@ -2909,28 +2655,7 @@ function ConversionView({
               }),
             marked: markedIds.has(id),
             toggleMarked: () =>
-              toggleMarked(id, {
-                id,
-                strategy: 'conversion',
-                strategyLabel: 'Conversion',
-                underlying: selectedUnderlying,
-                maturity: call.maturityJalali || call.maturity,
-                maturityGregorian: call.maturity,
-                daysToMaturity: call.daysToMaturity,
-                primaryTicker: call.ticker,
-                secondaryTicker: put.ticker,
-                primaryStrike: call.strikePrice,
-                secondaryStrike: put.strikePrice,
-                activeTrading: analysis.activeTrading,
-                executableVolume: analysis.executableVolume,
-                breakEven: netInvestment,
-                maxReturnPercent: returnOnCommittedCapitalPercent,
-                ytmPercent,
-                hedgePercent: Number.NaN,
-                distanceToMaxProfitPercent: Number.NaN,
-                hasExistingUnderlying: Boolean(savedStock || hasExistingUnderlying),
-                capturedAt: new Date().toISOString(),
-              }),
+              toggleMarked(id),
           },
         ];
       })
@@ -2945,8 +2670,6 @@ function ConversionView({
     collateralHolding,
     underlyingLast,
     activeBook?.closingPrice,
-    hasExistingUnderlying,
-    savedStock,
     markedIds,
     selectedRows,
     selectedUnderlying,
@@ -3238,40 +2961,6 @@ function ConversionView({
         )}
       </div>
     </section>
-  );
-}
-
-function TableHorizontalControls({ targetId }: { targetId: string }) {
-  function move(direction: 'left' | 'right') {
-    const target = document.getElementById(targetId);
-    if (!target) return;
-    const amount = Math.max(360, target.clientWidth * 0.72);
-    target.scrollBy({
-      left: direction === 'left' ? -amount : amount,
-      behavior: 'smooth',
-    });
-  }
-
-  return (
-    <div className="table-pan-controls" aria-label="حرکت افقی جدول">
-      <span>حرکت جدول</span>
-      <button
-        type="button"
-        onClick={() => move('right')}
-        aria-label="حرکت جدول به راست"
-        title="حرکت به راست"
-      >
-        <ArrowRight className="size-4" />
-      </button>
-      <button
-        type="button"
-        onClick={() => move('left')}
-        aria-label="حرکت جدول به چپ"
-        title="حرکت به چپ"
-      >
-        <ArrowLeft className="size-4" />
-      </button>
-    </div>
   );
 }
 

@@ -4,10 +4,8 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-
-from fastapi import HTTPException
 
 from .domain import analyze
 from .models import (

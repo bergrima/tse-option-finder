@@ -1,4 +1,4 @@
-import type { OptionRow } from '@/domain/market';
+import type { OptionRow, UnderlyingOrderBook } from '@/domain/market';
 import type { StrategyCollateralQuote } from './strategy-collateral';
 
 export type FinancialStrategy =
@@ -19,12 +19,7 @@ export type UnderlyingExecution = {
   ownedUnderlyingUnits?: number;
 };
 
-export type AssetKind =
-  | 'stock'
-  | 'equity-etf'
-  | 'mixed-etf'
-  | 'fixed-income-etf'
-  | 'commodity-etf';
+export type AssetKind = UnderlyingOrderBook['assetKind'];
 
 export type FinancialAnalysisItem = {
   collateral?: StrategyCollateralQuote;

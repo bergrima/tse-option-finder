@@ -1,5 +1,7 @@
 'use client';
 
+import { TableHorizontalControls } from '@/components/table-horizontal-controls';
+
 import { DataFreshness } from '@/components/data-freshness';
 import { oldestQuoteTimestamp } from '@/lib/data-freshness';
 import { recordTiming } from '@/lib/performance-metrics';
@@ -13,7 +15,7 @@ import { MiniStatCard, StrategyFilterInput, StrategyToggle } from '@/components/
 import { StrategyPayoffChart, type StrategyChartConfig } from '@/components/strategy-payoff-chart';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import { ArrowLeft, ArrowRight, Layers3, ShieldCheck, TrendingUp } from 'lucide-react';
+import { ArrowLeft, Layers3, ShieldCheck, TrendingUp } from 'lucide-react';
 import { StrategyCollateralControls, useStrategyCollateral } from '@/components/strategy-collateral-filter';
 import { applyStrategyCollateral, holdingMatchesUnderlying } from '@/lib/strategy-collateral';
 import { ConversionOrderPanel } from '@/components/conversion-order-panel';
@@ -373,10 +375,7 @@ export function AllStrategyOpportunities({ rows, strategy, keepStock, onlyActive
     {warnings.length > 0 && <details className="mt-3 rounded border border-amber-300 p-3 text-sm"><summary>{number.format(warnings.length)} نماد در این نوبت قابل محاسبه نبود</summary>{warnings.map(warning => <p key={warning}>{warning}</p>)}</details>}
     <div className="strategy-table-panel mt-4">
       {loadingCurrentScope && <output className="block border-b bg-slate-50 px-3 py-2 text-xs text-muted-foreground">{progress || 'در حال بررسی نمادها…'}</output>}
-      <div className="table-pan-controls all-opps-pan" aria-label="حرکت افقی جدول">
-        <button type="button" aria-label="حرکت جدول به راست" onClick={() => scrollRef.current?.scrollBy({ left: 350, behavior: 'smooth' })}><ArrowRight size={15} /></button>
-        <button type="button" aria-label="حرکت جدول به چپ" onClick={() => scrollRef.current?.scrollBy({ left: -350, behavior: 'smooth' })}><ArrowLeft size={15} /></button>
-      </div>
+      <TableHorizontalControls targetRef={scrollRef} step={350} compact className="all-opps-pan" />
       <div id="all-opportunities-table-scroll" className="table-scroll max-h-[66vh]" ref={scrollRef}>
         {renderResults({
           items,

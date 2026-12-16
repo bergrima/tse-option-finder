@@ -1,7 +1,8 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, writeFile, copyFile, cp, rm, stat } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 import { runCommand, UPDATE_REPOSITORY } from './local-update-core.mjs';
 import { configurePortableEnvironment, portablePaths, portablePnpmArguments } from './runtime-paths.mjs';
 
@@ -12,8 +13,27 @@ export function sourceFileAllowed(path) {
   if (/\.(pem|key|p12|pfx)$/i.test(path)) return false;
   const directories = ['app/', 'components/', 'lib/', 'hooks/', 'domain/', 'scripts/', 'public/', 'tests/', 'docs/', 'chrome-extension/', '.github/', 'backend/financial_service/', 'backend/tests/'];
   if (directories.some(directory => path.startsWith(directory))) return /\.(tsx?|m?js|cjs|json|css|py|md|cmd|ps1|yml|yaml|svg|html|txt|png|jpe?g|gif|webp|ico|woff2?|ttf)$/.test(path);
-  return new Set(['Start.cmd', 'Update.cmd', 'run-windows.cmd', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'runtime-manifest.json', 'package.json', 'components.json',
+  return new Set(['Start.cmd', 'Update.cmd', 'run-windows.cmd', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'runtime-manifest.json', 'package.json',
     'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vite.config.ts', '.gitignore', '.gitattributes', '.oxlintrc.json', '.oxfmtrc.json', '.openai/hosting.json', 'backend/requirements.txt']).has(path);
+}
+
+export async function syncPortableSource(source, app, files, previousFiles = []) {
+  const targets = new Set(files.filter(file => sourceFileAllowed(file) && existsSync(join(source, file))));
+  function targetPath(file) {
+    const target = resolve(app, file);
+    const local = relative(app, target);
+    if (!local || local.startsWith('..') || isAbsolute(local)) throw new Error('Invalid source path.');
+    return target;
+  }
+  // Validate all paths before touching the generated staging tree. Remove
+  // only formerly tracked snapshot files, never runtime caches or settings.
+  [...targets, ...previousFiles].forEach(targetPath);
+  for (const file of previousFiles) if (!targets.has(file)) await rm(targetPath(file), { force: true });
+  for (const file of targets) {
+    const target = targetPath(file);
+    await mkdir(dirname(target), { recursive: true });
+    await copyFile(join(source, file), target);
+  }
 }
 
 export async function buildPortable({ source = root, output = join(root, 'outputs', 'OptionFinder-windows-x64.zip'), reuseStage } = {}) {
@@ -31,14 +51,10 @@ export async function buildPortable({ source = root, output = join(root, 'output
     return result.stdout;
   }
   const listed = await command('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
-  const files = listed.split('\0').filter(Boolean).filter(sourceFileAllowed);
-  for (const file of files) {
-    const target = resolve(app, file);
-    const local = relative(app, target);
-    if (!local || local.startsWith('..')) throw new Error('Invalid source path.');
-    await mkdir(dirname(target), { recursive: true });
-    await copyFile(join(source, file), target);
-  }
+  const files = listed.split('\0').filter(Boolean);
+  const previousFiles = existsSync(join(app, '.git'))
+    ? (await command('git', ['-C', app, 'ls-files', '-z'])).split('\0').filter(Boolean) : [];
+  await syncPortableSource(source, app, files, previousFiles);
   const revision = (await command('git', ['rev-parse', 'HEAD'])).trim();
   const dirty = Boolean((await command('git', ['status', '--porcelain'])).trim());
   await writeFile(join(app, '.distribution.json'), JSON.stringify({ schema: 1, revision, dirty }), 'utf8');

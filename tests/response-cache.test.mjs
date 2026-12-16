@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { moduleUrl } from './module-loader.mjs';
-const { createResponseCache } = await import(moduleUrl('../lib/response-cache.ts'));
+const { createResponseCache, createKeyedResponseCache } = await import(moduleUrl('../lib/response-cache.ts'));
 const realNow = Date.now;
 let now = 1000;
 Date.now = () => now;
@@ -37,4 +37,13 @@ try {
   const throwing = createResponseCache(async () => { if (++attempts === 1) throw new Error('timeout'); return Response.json({ ok: true }); });
   await assert.rejects(throwing(), /timeout/);
   assert.equal((await throwing()).status, 200);
+  let keyedCalls = 0;
+  const keyed = createKeyedResponseCache(async key => { keyedCalls++; return Response.json({ key }); }, 500, 2);
+  const [x, y] = await Promise.all([keyed('first'), keyed('first')]);
+  assert.deepEqual(await x.json(), await y.json());
+  assert.equal(keyedCalls, 1);
+  assert.equal((await (await keyed('second')).json()).key, 'second');
+  await keyed('third'); // Bounded cache evicts the least recently used symbol.
+  await keyed('first');
+  assert.equal(keyedCalls, 4);
 } finally { Date.now = realNow; }

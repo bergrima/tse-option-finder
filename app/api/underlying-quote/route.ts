@@ -1,15 +1,12 @@
 import { fetchTsetmcJson } from '@/lib/tsetmc-api';
 import { executableUnderlyingQuote } from '@/lib/underlying-execution';
 import { normalizePersian } from '@/lib/format';
+import type { UnderlyingOrderBook } from '@/domain/market';
+import { createKeyedResponseCache } from '@/lib/response-cache';
 
 const ASSET_TYPE_TTL_MS = 24 * 60 * 60 * 1000;
 const fundCodeCache = new Map<string, { insCode: string; expiresAt: number }>();
-type AssetKind =
-  | 'stock'
-  | 'equity-etf'
-  | 'mixed-etf'
-  | 'fixed-income-etf'
-  | 'commodity-etf';
+type AssetKind = UnderlyingOrderBook['assetKind'];
 type InstrumentInfo = {
   cgrValCotTitle?: string;
   sector?: { lSecVal?: string };
@@ -121,8 +118,7 @@ async function findFundCode(fundSymbol: string, signal: AbortSignal) {
   return insCode;
 }
 
-export async function GET(request: Request) {
-  const params = new URL(request.url).searchParams;
+async function loadUnderlyingQuote(params: URLSearchParams) {
   const requestedCode = params.get('insCode') ?? '';
   const fundSymbol = params.get('fundSymbol')?.trim();
   if (fundSymbol ? !/^[\p{L}\p{N}\s\u200c]{1,40}$/u.test(fundSymbol) : !/^\d{10,20}$/.test(requestedCode)) {
@@ -205,4 +201,12 @@ export async function GET(request: Request) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+const cachedQuote = createKeyedResponseCache(key => loadUnderlyingQuote(new URLSearchParams(key)));
+
+export function GET(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const key = new URLSearchParams({ insCode: params.get('insCode') ?? '', fundSymbol: params.get('fundSymbol')?.trim() ?? '' });
+  return cachedQuote(key.toString());
 }

@@ -8,11 +8,11 @@ import { longCallMetrics } from '@/lib/long-call';
 import { formatNumber, formatSignedPercent, normalizePersian } from '@/lib/format';
 import { formatJalaliMaturity } from '@/lib/strike-reach';
 import { StrategyPayoffChart } from '@/components/strategy-payoff-chart';
-import { ChainHead, OptionCell, QuoteCell, QuoteRatioCell, callChainColumnLabels } from '@/components/option-chain-cells';
+import { ChainHead, OptionCell, QuoteCell, QuoteRatioCell, chainColumnLabels } from '@/components/option-chain-cells';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 
-const labels = { ...callChainColumnLabels, chart: 'چارت', strike: 'قیمت اعمال', breakEven: 'قیمت سربه‌سر', distance: 'فاصله تا سربه‌سر' };
+const labels = { ...chainColumnLabels, chart: 'چارت', strike: 'قیمت اعمال', breakEven: 'قیمت سربه‌سر', distance: 'فاصله تا سربه‌سر' };
 const columns = (['chart', 'ticker', 'strike', 'lastPrice', 'bid', 'bidRatio', 'ask', 'askRatio', 'breakEven', 'distance', 'volume', 'openInterest'] as const)
   .map(id => ({ column: { id }, label: labels[id] }));
 

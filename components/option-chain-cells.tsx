@@ -22,7 +22,6 @@ export const chainColumnLabels = {
   openInterest: 'موقعیت باز',
 };
 
-export const callChainColumnLabels = { ...chainColumnLabels, bidRatio: 'Bid / قیمت پایه' };
 
 export function OptionCell({ option, field, className = '' }: {
   option?: OptionRow;

@@ -1,5 +1,7 @@
 'use client';
 
+import { TableHorizontalControls } from '@/components/table-horizontal-controls';
+
 import {
   Fragment,
   useEffect,
@@ -11,7 +13,6 @@ import {
 import {
   Activity,
   ArrowLeft,
-  ArrowRight,
   CalendarDays,
   ShieldCheck,
   Star,
@@ -266,7 +267,7 @@ export function HedgedBullCallSpread({
   onRetry: () => void;
   onlyActive: boolean;
   markedIds: ReadonlySet<string>;
-  onToggleMark: (item: HedgeOpportunity, capital: number, dailyRate: number, spot: number) => void;
+  onToggleMark: (item: HedgeOpportunity) => void;
 }) {
   const [capitalInput, setCapitalInput] = useState('');
   const collateral = useStrategyCollateral('hedged-bull-call-spread', true);
@@ -511,7 +512,7 @@ export function HedgedBullCallSpread({
               aria-label={marked ? 'حذف نشان' : 'نشان‌کردن فرصت'}
               aria-pressed={marked}
               title={marked ? 'حذف نشان' : 'نشان‌کردن فرصت'}
-              onClick={(event) => { event.stopPropagation(); onToggleMark(item, capital, dailyRate, spotFor(item.long)); }}
+              onClick={(event) => { event.stopPropagation(); onToggleMark(item); }}
             >
               <Star className="size-4" fill={marked ? 'currentColor' : 'none'} aria-hidden="true" />
             </button>
@@ -1015,32 +1016,7 @@ export function HedgedBullCallSpread({
           </p>
         ) : (
           <>
-            <div
-              className="table-pan-controls all-opps-pan"
-              aria-label="حرکت افقی جدول"
-            >
-              <button
-                type="button"
-                aria-label="حرکت جدول به راست"
-                onClick={() =>
-                  scrollRef.current?.scrollBy({ left: 350, behavior: 'smooth' })
-                }
-              >
-                <ArrowRight size={15} />
-              </button>
-              <button
-                type="button"
-                aria-label="حرکت جدول به چپ"
-                onClick={() =>
-                  scrollRef.current?.scrollBy({
-                    left: -350,
-                    behavior: 'smooth',
-                  })
-                }
-              >
-                <ArrowLeft size={15} />
-              </button>
-            </div>
+            <TableHorizontalControls targetRef={scrollRef} step={350} compact className="all-opps-pan" />
 
             <div
               className="table-scroll max-h-[66vh]"

@@ -4,7 +4,7 @@ import { GripVertical } from 'lucide-react';
 import type { OptionPair, OptionRow } from '@/domain/market';
 import { formatNumber } from '@/lib/format';
 import { useColumnLayout } from '@/hooks/use-column-layout';
-import { ChainHead, OptionCell, QuoteCell, QuoteRatioCell, chainColumnLabels, callChainColumnLabels } from '@/components/option-chain-cells';
+import { ChainHead, OptionCell, QuoteCell, QuoteRatioCell, chainColumnLabels } from '@/components/option-chain-cells';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -12,7 +12,7 @@ type Field = keyof typeof chainColumnLabels;
 const putColumns = (['ticker', 'lastPrice', 'bid', 'bidRatio', 'ask', 'askRatio', 'volume', 'openInterest'] as const)
   .map(id => ({ column: { id }, label: chainColumnLabels[id] }));
 const callColumns = (['openInterest', 'volume', 'bid', 'bidRatio', 'ask', 'askRatio', 'lastPrice', 'ticker'] as const)
-  .map(id => ({ column: { id }, label: callChainColumnLabels[id] }));
+  .map(id => ({ column: { id }, label: chainColumnLabels[id] }));
 
 function SideCell({ field, option, underlyingPrice, className }: {
   field: Field;

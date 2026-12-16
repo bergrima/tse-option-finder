@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, basename, join, resolve } from 'node:path';
 import { dependencySignature, prepareLocal, adoptArchiveRepository } from '../scripts/prepare-local.mjs';
 import { portablePaths, repairPortableModuleMetadata } from '../scripts/runtime-paths.mjs';
-import { sourceFileAllowed } from '../scripts/build-portable.mjs';
+import { sourceFileAllowed, syncPortableSource } from '../scripts/build-portable.mjs';
 import { runCommand } from '../scripts/local-update-core.mjs';
 
 async function temporary(t) {
@@ -85,7 +85,26 @@ test('an unchanged source ZIP gains update metadata without rewriting source; mo
 
 test('portable packaging excludes local credentials, runtime caches and personal backup files', () => {
   for (const path of ['.env.local', '.env.production', 'private.pem', '.git/config', '.runtime/cache.json', 'backend/.venv/pyvenv.cfg', 'outputs/report.json', 'positions-backup.json']) assert.equal(sourceFileAllowed(path), false, path);
-  for (const path of ['Start.cmd', 'Update.cmd', 'components.json', 'runtime-manifest.json', 'scripts/bootstrap-windows.ps1', 'backend/requirements.txt', '.env.example', 'public/favicon.svg']) assert.equal(sourceFileAllowed(path), true, path);
+  for (const path of ['Start.cmd', 'Update.cmd', 'runtime-manifest.json', 'scripts/bootstrap-windows.ps1', 'backend/requirements.txt', '.env.example', 'public/favicon.svg']) assert.equal(sourceFileAllowed(path), true, path);
+});
+
+test('reused packaging stages remove retired source files but preserve runtime caches and reject traversal', async t => {
+  const folder = await temporary(t);
+  const source = join(folder, 'source');
+  const app = join(folder, 'stage');
+  await mkdir(join(source, 'scripts'), { recursive: true });
+  await mkdir(join(app, 'scripts'), { recursive: true });
+  await mkdir(join(app, '.runtime'), { recursive: true });
+  await writeFile(join(source, 'scripts/current.mjs'), 'current');
+  await writeFile(join(app, 'scripts/retired.mjs'), 'retired');
+  await writeFile(join(app, 'components.json'), 'old generator config');
+  await writeFile(join(app, '.runtime/cache'), 'keep cached runtimes');
+  await syncPortableSource(source, app, ['scripts/current.mjs', 'scripts/retired.mjs'], ['scripts/retired.mjs', 'components.json']);
+  assert.equal(await readFile(join(app, 'scripts/current.mjs'), 'utf8'), 'current');
+  await assert.rejects(readFile(join(app, 'scripts/retired.mjs')), { code: 'ENOENT' });
+  await assert.rejects(readFile(join(app, 'components.json')), { code: 'ENOENT' });
+  assert.equal(await readFile(join(app, '.runtime/cache'), 'utf8'), 'keep cached runtimes');
+  await assert.rejects(syncPortableSource(source, app, ['scripts/current.mjs'], ['../outside']), /Invalid source path/);
 });
 
 test('relocated pnpm metadata is repaired without deleting installed package files', async t => {

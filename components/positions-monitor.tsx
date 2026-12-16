@@ -1,5 +1,6 @@
 'use client';
 
+import { parseNumericInput as parseNumber } from '@/lib/format';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { BriefcaseBusiness, History, LogOut, Pencil, Plus, Save, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -35,9 +36,6 @@ function optionEntryFee(leg: PositionLeg, market: 'بورس' | 'فرابورس')
   return { rate, amount: roundPositionFee(units(leg) * leg.entryPrice * rate) };
 }
 const jalali = (value: string) => positionDate(value) ? new Date(`${positionDate(value)}T12:00:00Z`).toLocaleDateString('fa-IR', { timeZone: 'Asia/Tehran' }) : '—';
-function parseNumber(value: string) {
-  return Number(value.replace(/[۰-۹]/g, (v) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(v))).replace(/[٠-٩]/g, (v) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(v))).replace(/[٬,\s]/g, '').replace('٫', '.'));
-}
 function NumericField({ label, value, onChange, optional = false }: { label: string; value: number | null; onChange: (value: number | null) => void; optional?: boolean }) {
   return <label className="position-field">{label}<Input dir="ltr" inputMode="decimal" value={value ?? ''} placeholder={optional ? 'اختیاری' : '0'} onChange={(event) => {
     const value = event.target.value;

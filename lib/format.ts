@@ -4,6 +4,18 @@ const decimal = new Intl.NumberFormat('fa-IR', {
   maximumFractionDigits: 2,
 });
 
+export function normalizeNumericInput(value: string) {
+  return value
+    .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[٬,\s]/g, '')
+    .replace('٫', '.');
+}
+
+export function parseNumericInput(value: string) {
+  return Number(normalizeNumericInput(value));
+}
+
 export function formatNumber(value: number | undefined) {
   return value !== undefined && Number.isFinite(value) ? number.format(value) : '—';
 }

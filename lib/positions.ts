@@ -14,10 +14,9 @@ export const POSITION_STRATEGIES = {
   'short-put': 'Short Put',
   custom: 'Custom Strategy',
 } as const;
-const positionStrategyLabels = POSITION_STRATEGIES;
 export type NewPositionStrategy = keyof typeof POSITION_STRATEGIES;
-export type PositionStrategy = keyof typeof positionStrategyLabels;
-export const positionStrategyLabel = (strategy: PositionStrategy) => positionStrategyLabels[strategy];
+export type PositionStrategy = NewPositionStrategy;
+export const positionStrategyLabel = (strategy: PositionStrategy) => POSITION_STRATEGIES[strategy];
 export const POSITION_ASSET_KINDS = {
   stock: 'سهام',
   'equity-etf': 'ETF سهامی / اهرمی / شاخصی / بخشی',
@@ -322,7 +321,7 @@ export function validatePosition(position: OptionPosition, requireCollateral = f
   const errors: string[] = [];
   if (position.portfolioName !== undefined && (typeof position.portfolioName !== 'string' || position.portfolioName.trim().length > 100)) errors.push('نام سبد باید متن و حداکثر ۱۰۰ نویسه باشد.');
   if (!position.name.trim() || !position.underlying.trim()) errors.push('عنوان موقعیت و دارایی پایه الزامی‌اند.');
-  if (!Object.hasOwn(positionStrategyLabels, position.strategy)) errors.push('استراتژی معتبر نیست.');
+  if (!Object.hasOwn(POSITION_STRATEGIES, position.strategy)) errors.push('استراتژی معتبر نیست.');
   if (position.strategy === 'hedged-bull-call-spread') {
     const income = position.fixedIncome;
     if (!income || !Number.isSafeInteger(income.capital) || income.capital <= 0 ||

@@ -1,13 +1,14 @@
 'use client';
 
 import { verifyOptionOrder, verifyUnderlyingOrder } from '@/lib/verify-order-quote';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { OptionRow } from '@/domain/market';
 import { formatNumber, normalizePersian } from '@/lib/format';
-import { checkExtension, connectionLabels, requestExtension, type ExtensionConnection, type RivasOrder } from '@/lib/rivas-extension';
+import { checkExtension, connectionLabels, requestExtension, type RivasOrder } from '@/lib/rivas-extension';
 import { conversionOrderCollateral, rivasCollateralLabel } from '@/lib/rivas-collateral';
 import type { CollateralHolding, StrategyCollateralFilter } from '@/lib/strategy-collateral';
+import { useRivasConnection } from '@/hooks/use-rivas-connection';
 import { Button } from '@/components/ui/button';
 
 export function ConversionOrderPanel({ call, put, active, callQuantity, putQuantity, underlyingAsk, underlyingAskVolume, ownsUnderlying, executableVolume, collateralFilter, collateralHolding, onClose }: {
@@ -24,14 +25,9 @@ export function ConversionOrderPanel({ call, put, active, callQuantity, putQuant
   executableVolume: number;
   onClose: () => void;
 }) {
-  const [connection, setConnection] = useState<ExtensionConnection>('checking');
+  const [connection, setConnection] = useRivasConnection(true);
   const [status, setStatus] = useState('');
   const [sending, setSending] = useState(false);
-  useEffect(() => {
-    let mounted = true;
-    void checkExtension(true).then(result => { if (mounted) setConnection(result); });
-    return () => { mounted = false; };
-  }, []);
   const units = callQuantity * (call.contractSize ?? 0);
   const validQuantity = (value: number) => Number.isSafeInteger(value) && value > 0;
   const ready = active && validQuantity(callQuantity) && validQuantity(putQuantity) &&

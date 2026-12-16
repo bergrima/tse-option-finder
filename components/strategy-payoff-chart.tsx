@@ -94,7 +94,7 @@ function coveredCallExerciseCost(config: Extract<StrategyChartConfig, { kind: 'c
     : 0;
 }
 
-export function strategyPayoffAt(config: StrategyChartConfig, price: number, afterStrike = false) {
+function strategyPayoffAt(config: StrategyChartConfig, price: number, afterStrike = false) {
   const interest = config.collateralInterest ?? 0;
   if (config.kind === 'single-option') {
     const intrinsic = config.optionType === 'call' ? price - config.strike : config.strike - price;

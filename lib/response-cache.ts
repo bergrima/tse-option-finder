@@ -14,3 +14,17 @@ export function createResponseCache(load: () => Promise<Response>, ttlMs = 500) 
     return (await pending).clone();
   };
 }
+
+// Reuse the same coalescing/error/freshness rules for symbol-scoped endpoints.
+export function createKeyedResponseCache(load: (key: string) => Promise<Response>, ttlMs = 500, capacity = 100) {
+  const entries = new Map<string, () => Promise<Response>>();
+  return (key: string) => {
+    let cached = entries.get(key);
+    if (!cached) {
+      cached = createResponseCache(() => load(key), ttlMs);
+      if (entries.size >= capacity) entries.delete(entries.keys().next().value!);
+    } else entries.delete(key);
+    entries.set(key, cached);
+    return cached();
+  };
+}

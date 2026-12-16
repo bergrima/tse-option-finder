@@ -5,8 +5,8 @@ import { ArrowDown, ArrowUp, ArrowUpDown, LoaderCircle, ShieldCheck, ShieldX, X 
 import type { Moneyness } from '@/domain/market';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { matchesColumnFilter, parseColumnFilter, type ColumnFilter, type ColumnFilterKind } from '@/lib/column-filter';
-import { useSymbolFilterState } from '@/hooks/use-symbol-filters';
+import { normalizeNumericInput } from '@/lib/format';
+import { parseColumnFilter, type ColumnFilter, type ColumnFilterKind } from '@/lib/column-filter';
 const number = new Intl.NumberFormat('fa-IR');
 
 export function StrategyFilterSummary({ filters, count, label = 'فیلترهای فعال', onClearAll }: {
@@ -42,7 +42,7 @@ function draftExpression({ first, second, operator }: ColumnFilterDraft) {
   return [first.trim(), second.trim()].filter(Boolean).join(` ${operator} `);
 }
 
-export function ColumnFilterInput({ label, kind, value, onFilter }: {
+function ColumnFilterInput({ label, kind, value, onFilter }: {
   label: string;
   kind: ColumnFilterKind;
   value?: ColumnFilter;
@@ -144,28 +144,6 @@ export function StrategySortControls({ children, label, direction, onSort, filte
   );
 }
 
-export type FilterableColumn<Row> = {
-  label: string;
-  kind: ColumnFilterKind;
-  read: (row: Row) => unknown;
-};
-
-export function useTableColumnFilters<Row>(columns: Record<string, FilterableColumn<Row>>, symbol = '') {
-  const [filters, setFilters] = useSymbolFilterState<Record<string, ColumnFilter | undefined>>(symbol, {});
-  const active = Object.entries(filters).flatMap(([id, filter]) => filter && columns[id] ? [{ column: columns[id], filter }] : []);
-  return {
-    matches: (row: Row) => active.every(({ column, filter }) => matchesColumnFilter(column.read(row), filter)),
-    activeFilters: Object.entries(filters).flatMap(([id, value]) => value ? [{
-      id, label: columns[id]?.label ?? id, value, clear: () => setFilters(current => ({ ...current, [id]: undefined })),
-    }] : []),
-    clearAll: () => setFilters({}),
-    input: (id: string) => {
-      const { label, kind } = columns[id];
-      return <ColumnFilterInput key={`${symbol}:${id}`} label={label} kind={kind} value={filters[id]} onFilter={(filter) => setFilters((current) => ({ ...current, [id]: filter }))} />;
-    },
-  };
-}
-
 export function TradingStatusBadge({
   active,
   inactiveReasons,
@@ -222,10 +200,7 @@ export function StrategyFilterInput({
           onChange={(event) => {
             if (groupedInteger) {
               const input = event.currentTarget;
-              const normalize = (text: string) => text
-                .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-                .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
-                .replace(/[,٬\s]/g, '');
+              const normalize = normalizeNumericInput;
               const digits = normalize(input.value);
               if (!/^\d*$/.test(digits)) return;
               const digitsBeforeCaret = normalize(input.value.slice(0, input.selectionStart ?? input.value.length)).length;
