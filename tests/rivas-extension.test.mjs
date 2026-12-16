@@ -76,6 +76,17 @@ function serviceWorker({ initialTabs, minimizedWindows = [], deliveryReply = { a
 }
 
 const finder = { url: 'http://localhost:3000/', frameId: 0, tab: { id: 10, windowId: 2 } };
+
+test('rapid duplicate prepare clicks do not deliver the same draft twice', async () => {
+  const worker = serviceWorker();
+  const draft = { side: 'buy', ticker: 'TEST', price: 100, quantity: 1 };
+  await worker.send({ type: 'rivas-prepare', order: draft }, finder);
+  await worker.send({ type: 'rivas-prepare', order: draft }, finder);
+  assert.equal(worker.delivered.length, 1);
+  worker.advance(1501);
+  await worker.send({ type: 'rivas-prepare', order: draft }, finder);
+  assert.equal(worker.delivered.length, 2);
+});
 const rivas = { url: 'https://rivas.irfarabi.com/', frameId: 0, tab: { id: 25, windowId: 2 } };
 const order = { ticker: 'ضهرم۱۰۰۰', side: 'buy', price: 500, quantity: 20 };
 
@@ -142,6 +153,7 @@ test('an existing Rivas tab must acknowledge the draft or request a refresh', as
 test('when no Rivas tab exists, only one is opened and reused by later requests', async () => {
   const worker = serviceWorker({ initialTabs: [] });
   await worker.send({ type: 'rivas-prepare', order }, finder);
+  worker.advance(1501);
   await worker.send({ type: 'rivas-prepare', order }, finder);
   assert.equal(worker.tabs.length, 1);
   assert.deepEqual(worker.activated, [30, 30]);

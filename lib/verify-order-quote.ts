@@ -25,7 +25,9 @@ export async function verifyOptionOrder(draft: Draft, option: OptionRow) {
   if (payload.meta.warnings?.length) throw new Error('منبع آپشن‌ها پاسخ کامل و مطمئن نداد؛ سفارش آماده نشد.');
   const current = payload.data.find(row => row.id === option.id);
   if (!current) throw new Error('قرارداد در دادهٔ جدید پیدا نشد؛ سفارش آماده نشد.');
-  if (current.type !== option.type || current.strikePrice !== option.strikePrice ||
+  if (current.ticker !== option.ticker || current.underlyingInsCode !== option.underlyingInsCode ||
+    current.maturity !== option.maturity || current.market !== option.market ||
+    current.type !== option.type || current.strikePrice !== option.strikePrice ||
     current.contractSize !== option.contractSize || current.daysToMaturity < 0) {
     throw new Error('مشخصات قرارداد تغییر کرده است؛ جدول را به‌روزرسانی کن.');
   }

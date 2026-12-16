@@ -18,8 +18,8 @@ export async function localSourceSignature(root) {
     }
   }
   for (const path of ['app', 'components', 'lib', 'hooks', 'domain', 'public', 'scripts',
-    'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig.json',
-    '.openai/hosting.json', 'backend/financial_service/fees.json']) await add(path);
+    'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'middleware.ts', 'tsconfig.json',
+    'backend/financial_service/fees.json']) await add(path);
   return hash.digest('hex');
 }
 

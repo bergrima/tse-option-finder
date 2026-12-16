@@ -15,6 +15,7 @@ class ApiModel(BaseModel):
         alias_generator=to_camel,
         populate_by_name=True,
         serialize_by_alias=True,
+        allow_inf_nan=False,
     )
 
 
@@ -66,7 +67,7 @@ class AnalyzeRequest(ApiModel):
         "bull-call-spread",
         "conversion",
     ]
-    options: list[OptionRow]
+    options: list[OptionRow] = Field(max_length=512)
     maturity_key: str
     underlying: UnderlyingExecution
     conversion_call_contracts: int = Field(default=1, ge=1)

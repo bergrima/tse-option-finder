@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, basename, join, resolve } from 'node:path';
 import { dependencySignature, prepareLocal, adoptArchiveRepository } from '../scripts/prepare-local.mjs';
 import { portablePaths, repairPortableModuleMetadata } from '../scripts/runtime-paths.mjs';
-import { sourceFileAllowed, syncPortableSource } from '../scripts/build-portable.mjs';
+import { sourceFileAllowed, syncPortableSource, sourceSnapshotHash } from '../scripts/build-portable.mjs';
 import { runCommand } from '../scripts/local-update-core.mjs';
 
 async function temporary(t) {
@@ -24,6 +24,10 @@ test('preparation installs automatically once, then skips installs after relocat
   const root = join(folder, 'first app');
   await mkdir(join(root, 'backend'), { recursive: true });
   await copyFile('runtime-manifest.json', join(root, 'runtime-manifest.json'));
+  await writeFile(join(root, 'backend', 'constraints.txt'), '# test constraints');
+  const snapshot = await sourceSnapshotHash(root, ['backend/constraints.txt']);
+  await writeFile(join(root, 'backend', 'constraints.txt'), '# updated test constraints');
+  assert.notEqual(await sourceSnapshotHash(root, ['backend/constraints.txt']), snapshot);
   for (const [file, text] of [['package.json', '{}'], ['pnpm-lock.yaml', 'lock'], ['pnpm-workspace.yaml', 'workspace'], ['backend/requirements.txt', 'fastapi==0.118.0']]) await writeFile(join(root, file), text);
   const paths = portablePaths(root);
   for (const path of Object.values(paths)) { await mkdir(dirname(path), { recursive: true }); await writeFile(path, 'test executable'); }

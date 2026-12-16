@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { ReleaseInformation } from '@/components/release-information';
 
 export const metadata: Metadata = {
   title: 'دیده‌بان آپشن',
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="fa" dir="rtl" className="dark"><body>{children}</body></html>;
+  return <html lang="fa" dir="rtl" className="dark"><body>{children}<ReleaseInformation /></body></html>;
 }

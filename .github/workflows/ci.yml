@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
   pull_request:
 
@@ -38,6 +39,18 @@ jobs:
 
       - name: Install Python dependencies
         run: python -m pip install -r backend/requirements.txt
+
+      - name: Check installed Python dependencies
+        run: python -m pip check
+
+      - name: Audit JavaScript dependencies
+        run: pnpm audit --audit-level=high
+
+      - name: Audit Python dependencies with isolated tooling
+        run: |
+          python -m venv /tmp/option-finder-audit
+          /tmp/option-finder-audit/bin/python -m pip install pip-audit==2.9.0
+          /tmp/option-finder-audit/bin/python -m pip_audit -r backend/requirements.txt
 
       - name: Lint
         run: pnpm lint

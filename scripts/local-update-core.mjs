@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile, unlink, access } from 'node:fs/promises';
 import { constants, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pythonExecutable, repairPortableModuleMetadata, portablePnpmArguments } from './runtime-paths.mjs';
+import { latestStableRelease, stableTag } from './release-policy.mjs';
 
 export const UPDATE_REPOSITORY = 'https://github.com/bergrima/tse-option-finder.git';
 export const UPDATE_BRANCH = 'main';
@@ -70,7 +71,8 @@ export function runCommand(command, args, { cwd, timeout = 120000, env = {} } = 
 
 export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runCommand,
   lifecycle = { pause: async () => ({}), resume: async () => ({ restartRequired: true }) },
-  installDependencies, validate } = {}) {
+  installDependencies, validate, channel = 'stable', getRelease = latestStableRelease } = {}) {
+  if (!['stable', 'preview'].includes(channel)) throw new Error('Unknown update channel.');
   root = resolve(root);
   const stateDir = join(root, UPDATE_DIRECTORY);
   const journalPath = join(stateDir, 'pending.json');
@@ -78,7 +80,7 @@ export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runC
   let busy = false;
   let checked = null;
   let state = { phase: 'idle', message: 'آمادهٔ بررسی نسخهٔ برنامه', current: '', latest: '',
-    steps: [], restartRequired: false, updatedAt: new Date().toISOString() };
+    steps: [], channel, restartRequired: false, updatedAt: new Date().toISOString() };
   const getState = () => structuredClone(state);
   const publish = patch => { state = { ...state, ...patch, updatedAt: new Date().toISOString() }; };
   const step = message => publish({ message, steps: [...state.steps, message].slice(-30) });
@@ -144,7 +146,7 @@ export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runC
       step('نصب وابستگی‌های رابط برنامه…');
       await pnpm(['install', '--frozen-lockfile', ...(process.env.OPTION_FINDER_PORTABLE === '1' ? ['--config.node-linker=hoisted', '--store-dir', join(root, '.runtime', 'store')] : [])]);
     }
-    if (force || changes.includes('backend/requirements.txt')) {
+    if (force || changes.some(path => ['backend/requirements.txt', 'backend/constraints.txt'].includes(path))) {
       step('نصب وابستگی‌های سرویس مالی…');
       const python = pythonExecutable(root);
       await access(python, constants.F_OK);
@@ -178,14 +180,17 @@ export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runC
       await ensureRepository();
       const current = await sha('HEAD');
       publish({ current });
-      // Fetch only the fixed main branch from the verified origin. Never pull
-      // arbitrary URLs or revisions supplied by a browser request.
+      const release = channel === 'stable' ? await getRelease() : null;
+      if (release && (!stableTag(release.tag) || !/^[a-f0-9]{40}$/.test(release.revision))) throw new Error('نسخهٔ پایدار معتبر نیست.');
+      // Stable installs fetch the exact published tag; preview is explicit.
+      // Never pull arbitrary URLs or revisions supplied by a browser request.
       const shallow = (await git(['rev-parse', '--is-shallow-repository'])).stdout === 'true';
-      try { await git(['fetch', ...(shallow ? ['--unshallow'] : []), '--no-tags', '--no-recurse-submodules', 'origin', UPDATE_BRANCH]); }
+      try { await git(['fetch', ...(shallow ? ['--unshallow'] : []), '--no-tags', '--no-recurse-submodules', 'origin', release ? `refs/tags/${release.tag}` : UPDATE_BRANCH]); }
       catch { throw new Error('دریافت نسخه از گیت‌هاب ناموفق بود؛ اتصال اینترنت و دسترسی به گیت‌هاب را بررسی کن.'); }
       const latest = await sha('FETCH_HEAD');
+      if (release && latest !== release.revision) throw new Error('شناسهٔ تگ با فایل انتشار مطابقت ندارد؛ آپدیت متوقف شد.');
       const description = (await git(['show', '-s', '--format=%s', latest])).stdout;
-      publish({ latest, description });
+      publish({ latest, description, release: release?.tag ?? 'preview' });
       const pending = await readJournal();
       if (current === latest && !pending) {
         publish({ phase: 'current', message: 'آخرین نسخهٔ گیت‌هاب نصب است.' }); return;
@@ -195,12 +200,12 @@ export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runC
         if (ancestor.code === 1) {
           const ahead = await git(['merge-base', '--is-ancestor', latest, current], [0, 1]);
           if (ahead.code === 0 && !pending) {
-            publish({ phase: 'current', message: 'نسخهٔ محلی از main گیت‌هاب جلوتر است؛ نسخهٔ قدیمی نصب نشد.' }); return;
+            publish({ phase: 'current', message: 'نسخهٔ محلی از نسخهٔ منتشرشده جلوتر است؛ نسخهٔ قدیمی نصب نشد.' }); return;
           }
           throw new Error('تاریخچهٔ محلی و گیت‌هاب متفاوت است؛ برای حفظ تغییرات، آپدیت خودکار انجام نشد.');
         }
       }
-      checked = { current, latest };
+      checked = { current, latest, release };
       publish({ phase: 'available', message: pending ? 'نصب قبلی کامل نشده است؛ آمادهٔ تکمیل نصب.' : 'نسخهٔ جدید پیدا شد؛ آمادهٔ نصب.' });
     });
   }
@@ -217,6 +222,10 @@ export function createUpdater({ root, repository = UPDATE_REPOSITORY, run = runC
       let changes = [];
       try {
         await ensureRepository();
+        if (selected.release) {
+          const release = await getRelease();
+          if (release.tag !== selected.release.tag || release.revision !== selected.latest) throw new Error('انتشار پایدار پس از بررسی تغییر کرده یا پس گرفته شده است؛ دوباره بررسی کن.');
+        }
         if (await sha('HEAD') !== selected.current) throw new Error('نسخهٔ پروژه پس از بررسی تغییر کرده است؛ دوباره بررسی کن.');
         const pending = await readJournal();
         if (pending && /^[a-f0-9]{40,64}$/.test(pending.before)) previous = pending.before;

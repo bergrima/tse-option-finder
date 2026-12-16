@@ -14,11 +14,15 @@ from .models import (
     HealthResponse,
 )
 from .tsetmc import TsetmcFetchError, fetch_tsetmc_json
+from .security import LocalSecurityMiddleware
 
 
 app = FastAPI(
     title="Option Finder Financial Service",
     version="1.0.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 app.add_middleware(
@@ -28,6 +32,9 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+app.add_middleware(LocalSecurityMiddleware)
+analysis_slots = asyncio.Semaphore(2)
+analysis_pending = 0
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -98,7 +105,16 @@ async def daily_closing_price(ins_code: str, day: str) -> Any:
 
 @app.post("/analyze", response_model=AnalyzeResponse)
 async def analyze_strategy(request: AnalyzeRequest) -> AnalyzeResponse:
+    global analysis_pending
+    # Four table workers can queue normally, while total pending work stays bounded.
+    if analysis_pending >= 8:
+        raise HTTPException(status_code=503, detail="سرویس محاسبه مشغول است؛ کمی بعد دوباره تلاش کن.")
+    analysis_pending += 1
     try:
-        return AnalyzeResponse(items=analyze(request))
+        async with analysis_slots:
+            items = await asyncio.to_thread(analyze, request)
+            return AnalyzeResponse(items=items)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    finally:
+        analysis_pending -= 1

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { POSITION_STORAGE_KEY, positionPortfolioName } from '@/lib/positions';
 import { decodePositionBackup, encodePositionBackup, encodeStoredPositionBackup, RECOVERY_STORAGE_KEY, type PositionLedger } from '@/lib/position-ledger';
+import { localBackupRequest, type LocalBackupFile } from '@/lib/local-backups';
 
 function download(ledger: PositionLedger | string, prefix = 'option-finder-positions') {
   const contents = typeof ledger === 'string' ? encodeStoredPositionBackup(ledger) : encodePositionBackup(ledger);
@@ -29,10 +30,31 @@ export function PositionsBackup({ ledger, onRestore }: {
   const [notice, setNotice] = useState('');
   const [hasRecovery, setHasRecovery] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [diskFiles, setDiskFiles] = useState<LocalBackupFile[]>([]);
+  const [selectedDiskFile, setSelectedDiskFile] = useState('');
+  const [diskError, setDiskError] = useState('');
+  const [diskReady, setDiskReady] = useState(false);
+  const [lastExport, setLastExport] = useState('');
+  useEffect(() => {
+    let active = true;
+    async function sync() {
+      try {
+        const raw = window.localStorage.getItem(POSITION_STORAGE_KEY);
+        if (raw) await localBackupRequest('/backups', raw);
+        const { files } = await (await localBackupRequest('/backups')).json() as { files: LocalBackupFile[] };
+        if (active) { setDiskFiles(files); setDiskError(''); setDiskReady(true); }
+      } catch {
+        if (active) { setDiskReady(false); setDiskError('پشتیبان خودکار روی دیسک در دسترس نیست. Start.cmd را اجرا کن و برای احتیاط فایل پشتیبان را دانلود کن.'); }
+      }
+    }
+    const timer = window.setTimeout(() => void sync(), 1500);
+    const retry = window.setInterval(() => void sync(), 60000);
+    return () => { active = false; window.clearTimeout(timer); window.clearInterval(retry); };
+  }, [ledger.positions, ledger.history]);
   useEffect(() => {
     // oxlint-disable-next-line react/react-compiler -- Read browser-only recovery storage after hydration.
     try { setHasRecovery(!!window.localStorage.getItem(RECOVERY_STORAGE_KEY)); } catch { /* Export remains available. */ }
-  }, []);
+  }, [ledger.positions, ledger.history]);
   const basketCount = preview ? new Set([...preview.ledger.positions, ...preview.ledger.history.map(item => item.position)]
     .map(positionPortfolioName).filter(Boolean)).size : 0;
   const fmt = (value: number) => value.toLocaleString('fa-IR');
@@ -40,11 +62,32 @@ export function PositionsBackup({ ledger, onRestore }: {
   return <details className="my-4 rounded-xl border border-slate-200 bg-white p-4">
     <summary className="cursor-pointer text-sm font-bold">پشتیبان‌گیری و بازیابی موقعیت‌ها</summary>
     <p className="my-3 text-xs leading-6 text-muted-foreground">فایل شامل تمام موقعیت‌های فعال، تاریخچه، سبدها و اطلاعات تضمین است. روی دستگاهت دانلود می‌شود و به سرور ارسال نمی‌شود. اطلاعات همچنان در همین مرورگر ذخیره می‌شوند.</p>
+    <p className="my-2 text-xs leading-6 text-muted-foreground">در اجرای محلی، ۲۰ نسخهٔ آخر پشتیبان خودکار در پوشهٔ دادهٔ کاربر (در ویندوز: %LOCALAPPDATA%\OptionFinder\Backups) نگهداری می‌شود؛ مستقل از پوشهٔ نصب و داده‌های مرورگر. فایل‌ها رمزگذاری نشده‌اند؛ برای انتقال به دستگاه دیگر، پشتیبان را دانلود کن و در جای امن نگه دار. استفاده از مرورگر یا پروفایل دیگر، اطلاعات قبلی را خودکار وارد نمی‌کند.</p>
+    {diskFiles[0] && <p className="my-2 text-xs">آخرین پشتیبان خودکار: {new Date(diskFiles[0].createdAt).toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' })}</p>}
+    {diskReady && diskFiles.length === 0 && <output className="my-2 block text-xs">سرویس پشتیبان خودکار آماده است؛ پس از ثبت اطلاعات، نسخهٔ دیسک ذخیره می‌شود.</output>}
+    {lastExport && <p className="my-2 text-xs">آخرین آماده‌سازی دانلود در این نشست: {lastExport}</p>}
+    {diskError && <output className="my-2 block text-xs text-amber-700">{diskError}</output>}
+    {diskFiles.length > 0 && <div className="my-3 flex flex-wrap items-center gap-2">
+      <select aria-label="نسخهٔ پشتیبان خودکار" className="max-w-full rounded border p-2 text-xs" value={selectedDiskFile} onChange={event => setSelectedDiskFile(event.target.value)}>
+        <option value="">آخرین پشتیبان خودکار</option>
+        {diskFiles.map(file => <option key={file.name} value={file.name}>{new Date(file.createdAt).toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' })}</option>)}
+      </select>
+      <Button variant="outline" disabled={busy} onClick={async () => {
+        setBusy(true);
+        try {
+          const response = await localBackupRequest(`/backups/read?name=${encodeURIComponent(selectedDiskFile || diskFiles[0].name)}`);
+          download(await response.text(), 'option-finder-automatic');
+          setNotice('نسخهٔ خودکار برای دانلود آماده شد. برای بازیابی، فایل را انتخاب کن و پیش‌نمایش را بررسی کن.');
+        } catch { setError('دریافت پشتیبان خودکار ممکن نشد.'); }
+        finally { setBusy(false); }
+      }}>دانلود پشتیبان خودکار</Button>
+    </div>}
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" disabled={busy} onClick={() => {
         try {
           const raw = window.localStorage.getItem(POSITION_STORAGE_KEY);
           download(raw ?? ledger);
+          setLastExport(new Date().toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' }));
           setNotice('فایل پشتیبان برای دانلود آماده شد. آن را در جای مطمئن نگه دار.'); setError('');
         } catch { setError('خواندن اطلاعات برای تهیهٔ پشتیبان ممکن نشد.'); }
       }}>دانلود پشتیبان کامل</Button>
@@ -55,7 +98,7 @@ export function PositionsBackup({ ledger, onRestore }: {
           if (!raw) throw new Error();
           download(raw, 'option-finder-before-restore');
         } catch { setError('نسخهٔ قبل از بازیابی قابل خواندن نیست.'); }
-      }}>دانلود نسخهٔ قبل از آخرین بازیابی</Button>}
+      }}>دانلود نسخهٔ قبل از آخرین تغییر</Button>}
       <input ref={inputRef} className="sr-only" type="file" accept=".json,application/json" aria-label="فایل پشتیبان موقعیت‌ها" disabled={busy}
         onChange={async event => {
           const file = event.target.files?.[0];

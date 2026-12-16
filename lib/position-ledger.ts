@@ -1,6 +1,7 @@
 import {
   restoreOptionPosition, removeManualPositionExtras, validateCollateralAssignments,
   calculatePositionExit, positionDate, positionCapitalBasis, realizedYtmPercent,
+  POSITION_FEES,
   type OptionPosition, type ClosedPosition,
 } from './positions';
 
@@ -73,7 +74,7 @@ export function decodeLedger(raw: string): PositionLedger {
   const assignmentErrors = validateCollateralAssignments(positions);
   if (assignmentErrors.length) throw new Error(assignmentErrors[0]);
   const savedHistory: ClosedPosition[] = data.version === 3 ? data.history : [];
-  const history = savedHistory.map(({ position, exit, result }) => {
+  const history = savedHistory.map(({ position, exit, result, calculation }) => {
     const restored = restoreOptionPosition(position);
     if (!restored || !exit || !result ||
       ![result.entry, result.exitCashflow, result.shares, result.shareValue, result.profit].every(Number.isFinite) ||
@@ -84,6 +85,22 @@ export function decodeLedger(raw: string): PositionLedger {
       throw new Error('ساختار تاریخچه معتبر نیست.');
     }
     const recalculated = calculatePositionExit(restored, exit, positionDate(exit.date));
+    if (calculation) {
+      if (typeof calculation.version !== 'string' || !calculation.version || !calculation.fees ||
+          !Number.isSafeInteger(result.holdingDays) || result.holdingDays! < 0 ||
+          (result.ytmPercent !== null && !Number.isFinite(result.ytmPercent))) throw new Error('نسخهٔ محاسبهٔ تاریخچه معتبر نیست.');
+      const actualFees = calculation.fees as Record<string, unknown>;
+      const validRate = (rate: unknown) => typeof rate === 'number' && Number.isFinite(rate) && rate >= 0 && rate <= 1;
+      if (!Object.entries(POSITION_FEES).every(([key, rates]) => typeof rates === 'number'
+        ? validRate(actualFees[key])
+        : actualFees[key] && typeof actualFees[key] === 'object' && Object.keys(rates).every(rate => validRate((actualFees[key] as Record<string, unknown>)[rate])))) {
+        throw new Error('نرخ‌های ثبت‌شدهٔ تاریخچه معتبر نیستند.');
+      }
+      if (calculation.entries && (calculation.entries.length !== restored.legs.length || calculation.entries.some((entry, index) =>
+        !entry || entry.legId !== restored.legs[index].id || !Number.isFinite(entry.netAmount) || entry.netAmount < 0))) throw new Error('مبالغ ثبت‌شدهٔ پایه‌های تاریخچه معتبر نیستند.');
+      // New closed records keep their recorded result when fee rules change.
+      return { position: restored, exit, result, calculation };
+    }
     const holdingDays = result.holdingDays ?? recalculated.holdingDays;
     const capitalBasis = positionCapitalBasis(restored, result.entry);
     const returnPercent = capitalBasis ? result.profit / capitalBasis * 100 : null;

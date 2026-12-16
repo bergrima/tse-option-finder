@@ -5,6 +5,8 @@ export type UpdateState = {
   current: string;
   latest: string;
   description?: string;
+  channel?: 'stable' | 'preview';
+  release?: string;
   steps: string[];
   restartRequired: boolean;
 };

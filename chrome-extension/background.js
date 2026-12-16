@@ -74,6 +74,7 @@ async function pending(tabId) {
 
 // Serialize requests so rapid clicks cannot overwrite or clear the wrong draft.
 let work = Promise.resolve();
+const recentDrafts = new Map();
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!sender.tab || sender.frameId !== 0) return false;
   const senderOrigin = origin(sender.url);
@@ -85,7 +86,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (fromFinder && message.type === 'rivas-ping') {
       return { ok: true, collateralSelection: true, strategyCollateralSelection: true, tabReuse: true, deliveryAck: true };
     }
-    if (fromFinder && message.type === 'rivas-prepare') return queueOrder(message.order, sender);
+    if (fromFinder && message.type === 'rivas-prepare') {
+      const signature = JSON.stringify(message.order);
+      const previous = recentDrafts.get(sender.tab.id);
+      if (previous?.signature === signature && Date.now() - previous.at < 1500) return previous.reply;
+      const reply = await queueOrder(message.order, sender);
+      if (reply.ok) {
+        for (const [id, value] of recentDrafts) if (Date.now() - value.at >= 1500) recentDrafts.delete(id);
+        recentDrafts.set(sender.tab.id, { signature, at: Date.now(), reply });
+      }
+      return reply;
+    }
     if (fromRivas && message.type === 'rivas-pending') return { ok: true, draft: await pending(sender.tab.id) };
     if (fromRivas && message.type === 'rivas-consume') {
       const draft = await pending(sender.tab.id);

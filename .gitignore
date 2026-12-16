@@ -40,6 +40,9 @@ next-env.d.ts
 /work/
 /.runtime/
 /.distribution.json
+/build-info.json
+/DEPENDENCIES.json
+/PYTHON-DEPENDENCIES.json
 /.local-build.json
 /.local-build.json.pending
 /.option-finder-updater/

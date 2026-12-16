@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { readFile, unlink, access, writeFile } from 'node:fs/promises';
-import { writeSync } from 'node:fs';
+import { writeLocalLog } from './local-logs.mjs';
 import { join, resolve } from 'node:path';
 import { stopOwnedChild } from './local-update-core.mjs';
 import { pythonExecutable } from './runtime-paths.mjs';
@@ -26,20 +26,26 @@ async function ready(name) {
 }
 
 export function createAppServices(root, logFd) {
+  const log = value => {
+    try { writeLocalLog(logFd, value, join(root, '.option-finder-updater', 'service.log')); }
+    catch { /* A full or unwritable log disk must not crash the service manager. */ }
+  };
   const children = new Map();
   const paused = new Set();
   let legacy = false;
   async function start(name) {
-    if (name === 'frontend') await ensureLocalBuild(root, { log: message => writeSync(logFd, `${message}\n`) });
+    if (name === 'frontend') await ensureLocalBuild(root, { log: message => log(`${message}\n`) });
     const python = pythonExecutable(root);
     const cli = join(root, 'node_modules', 'vinext', 'dist', 'cli.js');
     await access(name === 'backend' ? python : cli);
     const command = name === 'backend' ? python : process.execPath;
     const args = name === 'backend'
-      ? ['-m', 'uvicorn', 'financial_service.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000', '--no-access-log']
+      ? ['-m', 'uvicorn', 'financial_service.main:app', '--app-dir', 'backend', '--host', '127.0.0.1', '--port', '8000', '--no-access-log', '--limit-concurrency', '32', '--timeout-keep-alive', '5']
       : [cli, 'start', '--hostname', '127.0.0.1', '--port', '3000'];
     const child = spawn(command, args, { cwd: root, windowsHide: true, shell: false,
-      env: { ...process.env, NODE_ENV: 'production', OPTION_FINDER_MANAGED: '1' }, stdio: ['ignore', logFd, logFd] });
+      env: { ...process.env, NODE_ENV: 'production', OPTION_FINDER_MANAGED: '1', OTEL_SDK_DISABLED: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', log);
+    child.stderr.on('data', log);
     children.set(name, child);
     let launchError;
     child.once('error', error => { launchError = error; });

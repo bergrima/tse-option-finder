@@ -62,3 +62,22 @@ test('restarting the helper pauses only its managed services and blocks overlapp
   assert.equal(pauses, 1);
   assert.equal((await fetch(`${base}/check`, { method: 'POST', headers, body: '{}' })).status, 409);
 });
+
+test('disk backup routes require the same session token and never accept filesystem paths', async t => {
+  let saved = '';
+  const server = createUpdateServer({ root: process.cwd(), port: 0,
+    updater: { getState: () => ({ phase: 'idle' }), isBusy: () => false }, services: {},
+    backups: { list: async () => [{ name: 'snapshot.json' }], save: async raw => { saved = raw; return {}; },
+      read: async name => { if (name !== 'snapshot.json') throw new Error(); return saved; } } });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const origin = 'http://localhost:3000';
+  assert.equal((await fetch(`${base}/backups`, { headers: { Origin: origin } })).status, 403);
+  const session = await (await fetch(`${base}/session`, { headers: { Origin: origin } })).json();
+  const headers = { Origin: origin, 'X-Option-Finder-Token': session.token, 'Content-Type': 'application/json' };
+  assert.equal((await fetch(`${base}/backups`, { method: 'POST', headers, body: '{"version":3}' })).status, 200);
+  assert.equal(saved, '{"version":3}');
+  assert.equal((await fetch(`${base}/backups/read?name=../private`, { headers })).status, 404);
+  assert.equal(await (await fetch(`${base}/backups/read?name=snapshot.json`, { headers })).text(), saved);
+});

@@ -123,7 +123,8 @@ export type PositionExitResult = {
   collateralInterest?: number;
 };
 
-export type ClosedPosition = { position: OptionPosition; exit: PositionExit; result: PositionExitResult };
+export type ClosedPosition = { position: OptionPosition; exit: PositionExit; result: PositionExitResult;
+  calculation?: { version: string; fees: typeof POSITION_FEES; entries?: { legId: string; netAmount: number }[] } };
 
 export function positionDate(value: string) {
   const date = value.replaceAll('/', '-');

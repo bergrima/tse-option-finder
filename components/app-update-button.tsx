@@ -73,12 +73,13 @@ export function AppUpdateButton() {
         <h2 className="font-bold">به‌روزرسانی برنامه از گیت‌هاب</h2>
         <Button variant="ghost" size="icon-sm" aria-label="بستن وضعیت آپدیت" disabled={busy} onClick={() => setOpen(false)}><X /></Button>
       </div>
-      <p className="mb-3 text-xs text-muted-foreground">بررسی و نصب آخرین نسخهٔ شاخهٔ main؛ موقعیت‌ها و تاریخچهٔ مرورگر حفظ می‌شوند.</p>
+      <p className="mb-3 text-xs text-muted-foreground">بررسی و نصب آخرین انتشار پایدارِ تأییدشده؛ موقعیت‌ها و تاریخچهٔ مرورگر حفظ می‌شوند.</p>
       <output className={`block leading-7 ${error || state?.phase === 'error' ? 'text-rose-600 dark:text-rose-400' : ''}`}>
         {error || state?.message || 'اتصال به سرویس آپدیت محلی…'}
       </output>
       {state?.current && <p className="mt-2 text-xs">نسخهٔ فعلی: <bdi className="font-mono">{state.current.slice(0, 7)}</bdi></p>}
       {state?.latest && <p className="mt-1 text-xs">نسخهٔ گیت‌هاب: <bdi className="font-mono">{state.latest.slice(0, 7)}</bdi></p>}
+      {state?.release && <p className="mt-1 text-xs">انتشار: <bdi>{state.release}</bdi> · {state.channel === 'preview' ? 'آزمایشی' : 'پایدار'}</p>}
       {state?.description && <p className="mt-2 break-words text-xs text-muted-foreground" dir="auto">{state.description}</p>}
       {!!state?.steps.length && <details className="mt-3 text-xs text-muted-foreground"><summary className="cursor-pointer">مراحل انجام‌شده</summary>
         <ol className="mt-2 list-inside list-decimal space-y-1">{state.steps.map((step, index) => <li key={`${index}:${step}`}>{step}</li>)}</ol>

@@ -4,7 +4,25 @@ export async function POST(request: Request) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
-    const payload = await request.text();
+    if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+      return Response.json({ error: 'قالب درخواست باید JSON باشد.' }, { status: 415 });
+    }
+    const reader = request.body?.getReader();
+    if (!reader) return Response.json({ error: 'درخواست خالی است.' }, { status: 400 });
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 1024 * 1024) { await reader.cancel(); return Response.json({ error: 'حجم درخواست بیش از حد مجاز است.' }, { status: 413 }); }
+      chunks.push(value);
+    }
+    const body = new Uint8Array(bytes);
+    let offset = 0;
+    for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+    const payload = new TextDecoder().decode(body);
+    try { JSON.parse(payload); } catch { return Response.json({ error: 'درخواست JSON معتبر نیست.' }, { status: 400 }); }
     const baseUrl = process.env.FINANCIAL_API_URL ?? DEFAULT_FINANCIAL_API_URL;
     const response = await fetch(`${baseUrl.replace(/\/$/, '')}/analyze`, {
       method: 'POST',
@@ -22,7 +40,7 @@ export async function POST(request: Request) {
             ? 'پاسخ سرویس محاسبات مالی نامعتبر بود.'
             : response.status >= 500
               ? 'سرویس محاسبات مالی هنگام محاسبه با خطا روبه‌رو شد.'
-              : responseText || 'محاسبه مالی ناموفق بود.',
+              : 'محاسبه مالی ناموفق بود.',
         },
         { status: response.ok ? 502 : response.status },
       );
@@ -37,8 +55,8 @@ export async function POST(request: Request) {
   } catch (reason) {
     return Response.json(
       {
-        error: reason instanceof Error
-          ? reason.message
+        error: reason instanceof Error && reason.name === 'AbortError'
+          ? 'محاسبه بیش از حد طول کشید؛ دوباره تلاش کن.'
           : 'سرویس محاسبات مالی در دسترس نیست.',
       },
       { status: 502 },

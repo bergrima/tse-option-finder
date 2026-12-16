@@ -13,6 +13,11 @@ type ExtensionReply = {
 };
 export type ExtensionConnection = 'checking' | 'connected' | 'outdated' | 'unavailable' | 'unsupported-origin';
 
+export function extensionVersionSupported(version?: string) {
+  const match = version?.match(/^(\d+)\.(\d+)\.(\d+)$/);
+  return Boolean(match && Number(match[1]) === 1 && (Number(match[2]) > 2 || Number(match[2]) === 2 && Number(match[3]) >= 1));
+}
+
 export function requestExtension(type: 'rivas-ping' | 'rivas-prepare', order?: RivasOrder): Promise<ExtensionReply | null> {
   return new Promise((resolve) => {
     const requestId = crypto.randomUUID();
@@ -46,7 +51,7 @@ export async function checkExtension(requireStrategyCollateral = false): Promise
   if (!['http://localhost:3000', 'http://127.0.0.1:3000'].includes(window.location.origin)) return 'unsupported-origin';
   const reply = await requestExtension('rivas-ping');
   if (!reply?.ok) return 'unavailable';
-  return reply.collateralSelection && reply.tabReuse && reply.deliveryAck &&
+  return extensionVersionSupported(reply.version) && reply.collateralSelection && reply.tabReuse && reply.deliveryAck &&
     (!requireStrategyCollateral || reply.strategyCollateralSelection) ? 'connected' : 'outdated';
 }
 

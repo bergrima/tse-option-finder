@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { createUpdater, UPDATE_DIRECTORY, UPDATE_PORT } from './local-update-core.mjs';
 import { createAppServices } from './local-app-services.mjs';
 import { configurePortableEnvironment } from './runtime-paths.mjs';
+import { BACKUP_LIMIT, createUserBackups } from './user-backups.mjs';
+import { rotateLocalLog } from './local-logs.mjs';
 
 export const UPDATE_SERVICE = 'option-finder-local-updater';
 export const UPDATE_PROTOCOL = 1;
@@ -46,17 +48,18 @@ export async function updateWithoutDashboard({ base, headers, request = fetch, s
 }
 async function helperBuild(root) {
   const hash = createHash('sha256');
-  for (const name of ['local-update-server.mjs', 'local-update-core.mjs', 'local-app-services.mjs', 'local-build.mjs', 'runtime-paths.mjs']) hash.update(await readFile(join(root, 'scripts', name)));
+  for (const name of ['local-update-server.mjs', 'local-update-core.mjs', 'local-app-services.mjs', 'local-build.mjs', 'runtime-paths.mjs', 'release-policy.mjs', 'user-backups.mjs', 'local-logs.mjs']) hash.update(await readFile(join(root, 'scripts', name)));
   hash.update(await readFile(join(root, 'runtime-manifest.json')));
   return hash.digest('hex');
 }
 
-export function createUpdateServer({ root, updater, services, port = UPDATE_PORT, build = '', shutdown } = {}) {
+export function createUpdateServer({ root, updater, services, port = UPDATE_PORT, build = '', shutdown, backups = createUserBackups() } = {}) {
   const secret = randomBytes(32).toString('base64url');
   let launching = false;
   const snapshot = () => ({ ...updater.getState(), busy: launching || updater.isBusy() });
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Vary', 'Origin');
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     const reply = (code, value) => { response.writeHead(code); response.end(JSON.stringify(value)); };
@@ -85,6 +88,29 @@ export function createUpdateServer({ root, updater, services, port = UPDATE_PORT
       reply(403, { error: 'نشست به‌روزرسانی معتبر نیست؛ دوباره تلاش کن.' }); return;
     }
     if (path === '/status' && request.method === 'GET') { reply(200, snapshot()); return; }
+    if (path === '/backups' && ['GET', 'POST'].includes(request.method)) {
+      try {
+        if (request.method === 'GET') { reply(200, { files: await backups.list() }); return; }
+        if (!request.headers['content-type']?.startsWith('application/json')) { reply(415, { error: 'قالب درخواست معتبر نیست.' }); return; }
+        let bytes = 0;
+        const chunks = [];
+        for await (const chunk of request) {
+          bytes += chunk.length;
+          if (bytes > BACKUP_LIMIT) { reply(413, { error: 'پشتیبان بیش از حد بزرگ است.' }); return; }
+          chunks.push(chunk);
+        }
+        reply(200, { file: await backups.save(Buffer.concat(chunks).toString('utf8')) });
+      } catch { reply(400, { error: 'ذخیره یا خواندن پشتیبان محلی ممکن نشد؛ فضای دیسک و فایل پشتیبان را بررسی کن.' }); }
+      return;
+    }
+    if (path === '/backups/read' && request.method === 'GET') {
+      try {
+        const name = new URL(request.url, `http://127.0.0.1:${actualPort}`).searchParams.get('name') ?? '';
+        const raw = await backups.read(name);
+        response.writeHead(200); response.end(raw);
+      } catch { reply(404, { error: 'پشتیبان پیدا نشد.' }); }
+      return;
+    }
     if (request.method !== 'POST' || !['/check', '/install', '/launch', '/shutdown'].includes(path)) {
       reply(404, { error: 'مسیر معتبر نیست.' }); return;
     }
@@ -158,6 +184,7 @@ async function ensureHelper(root) {
   }
   const folder = join(root, UPDATE_DIRECTORY);
   await mkdir(folder, { recursive: true });
+  await rotateLocalLog(join(folder, 'service.log'));
   const fd = openSync(join(folder, 'service.log'), 'a');
   try {
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--serve'], {
@@ -176,6 +203,20 @@ async function ensureHelper(root) {
 async function main() {
   configurePortableEnvironment(rootDirectory);
   const mode = process.argv[2];
+  if (mode === '--stop') {
+    const base = `http://127.0.0.1:${UPDATE_PORT}`;
+    const origin = 'http://localhost:3000';
+    let response;
+    try { response = await fetch(`${base}/health`, { signal: AbortSignal.timeout(2000) }); }
+    catch { console.log('The local helper is not running.'); return; }
+    const health = await response.json();
+    if (!response.ok || health.service !== UPDATE_SERVICE || health.project !== projectIdentity(rootDirectory)) throw new Error('The local helper belongs to another application folder.');
+    const session = await (await fetch(`${base}/session`, { headers: { Origin: origin } })).json();
+    const stopped = await fetch(`${base}/shutdown`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Option-Finder-Token': session.token }, body: '{}' });
+    if (!stopped.ok) throw new Error('The app is busy; wait for its current operation to finish.');
+    console.log('Managed app services stopped. User data and backups were kept.');
+    return;
+  }
   if (mode === '--serve') {
     const directory = join(rootDirectory, UPDATE_DIRECTORY);
     await mkdir(directory, { recursive: true });

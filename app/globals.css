@@ -225,9 +225,14 @@ button, input, select { font-family: inherit; }
 
 .chain-table-head .chain-columns th {
   position: sticky;
-  top: 2.75rem;
+  top: 0;
   z-index: 25;
   background-clip: padding-box;
+}
+
+/* Only the two-row option chain needs space above its column headings. */
+.chain-table-head:has(.chain-group-head) .chain-columns th {
+  top: 2.75rem;
 }
 
 .chain-table-head .chain-group-head .strike-head { z-index: 27; }

@@ -8,7 +8,7 @@ import { runCommand, UPDATE_REPOSITORY } from './local-update-core.mjs';
 
 export async function dependencySignature(root) {
   const hash = createHash('sha256');
-  for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'backend/requirements.txt', 'runtime-manifest.json']) {
+  for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'backend/requirements.txt', 'backend/constraints.txt', 'runtime-manifest.json']) {
     hash.update(file); hash.update(await readFile(join(root, file)));
   }
   return hash.digest('hex');

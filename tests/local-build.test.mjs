@@ -15,6 +15,7 @@ test('local startup reuses its build and rebuilds after source changes or replac
   for (const directory of ['app', 'components', 'lib', 'hooks', 'domain', 'public', 'scripts', '.openai', 'backend/financial_service', 'dist/server/ssr', 'dist/client/.vite']) await mkdir(join(root, directory), { recursive: true });
   for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig.json', '.openai/hosting.json', 'backend/financial_service/fees.json', 'app/page.tsx']) await writeFile(join(root, file), 'initial');
   await writeFile(join(root, 'positions-backup.json'), 'personal data');
+  await writeFile(join(root, 'middleware.ts'), 'initial');
   let builds = 0;
   const run = async (command, args, options) => {
     assert.equal(args.at(-1), 'build');

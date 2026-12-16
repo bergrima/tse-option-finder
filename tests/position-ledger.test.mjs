@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { moduleUrl } from './module-loader.mjs';
 const positionsUrl = moduleUrl('../lib/positions.ts');
-const { calculatePositionExit } = await import(positionsUrl);
+const { calculatePositionExit, POSITION_FEES } = await import(positionsUrl);
 const { decodeLedger, encodePositionBackup, encodeStoredPositionBackup, decodePositionBackup, mergePositionLedgers } = await import(
   moduleUrl('../lib/position-ledger.ts', source => source.replace("'./positions'", JSON.stringify(positionsUrl))),
 );
@@ -17,6 +17,14 @@ const active = makePosition('active');
 const closed = makePosition('closed');
 const exit = { method: 'offset', date: '2026-11-04', netAmounts: [120000] };
 const ledger = { positions: [active], history: [{ position: closed, exit, result: calculatePositionExit(closed, exit, exit.date) }] };
+const frozen = structuredClone(ledger);
+frozen.history[0].calculation = { version: 'position-exit-v1', fees: structuredClone(POSITION_FEES), entries: [{ legId: closed.legs[0].id, netAmount: 100123 }] };
+frozen.history[0].result.returnPercent = 123.45;
+frozen.history[0].result.ytmPercent = 67.89;
+const frozenRestored = decodeLedger(JSON.stringify({ version: 3, ...frozen }));
+assert.equal(frozenRestored.history[0].result.returnPercent, 123.45);
+assert.equal(frozenRestored.history[0].result.ytmPercent, 67.89);
+assert.deepEqual(frozenRestored.history[0].calculation, frozen.history[0].calculation);
 const decoded = decodeLedger(JSON.stringify({ version: 3, ...ledger }));
 const original = { version: 3, ...ledger };
 assert.deepEqual(JSON.parse(encodeStoredPositionBackup(JSON.stringify(original))).ledger, original);

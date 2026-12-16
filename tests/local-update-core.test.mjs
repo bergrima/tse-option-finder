@@ -43,10 +43,10 @@ async function fixture(t) {
   }
   let pauses = 0;
   let resumes = 0;
-  const updater = options => createUpdater({ root: local, repository: remote,
+  const updater = options => createUpdater({ root: local, repository: remote, channel: 'preview',
     lifecycle: { pause: async () => { pauses++; }, resume: async () => { resumes++; return { restartRequired: false }; } },
     installDependencies: async () => {}, validate: async () => {}, ...options });
-  return { local, remote, git, first, publish, updater, lifecycle: () => ({ pauses, resumes }) };
+  return { local, remote, publisher, git, first, publish, updater, lifecycle: () => ({ pauses, resumes }) };
 }
 
 test('one-click flow recognizes current, then fast-forwards to the checked version and preserves local settings', async t => {
@@ -178,4 +178,34 @@ test('an interrupted install at the current revision is repaired instead of repo
   assert.equal(updater.getState().phase, 'updated');
   assert.equal(forced, true);
   await assert.rejects(readFile(join(f.local, '.option-finder-updater', 'pending.json')), { code: 'ENOENT' });
+});
+
+test('stable channel installs only the release tag and rejects a moved tag or withdrawn release', async t => {
+  const f = await fixture(t);
+  const latest = await f.publish();
+  await f.git(f.publisher, ['tag', 'v0.2.0', latest]);
+  await f.git(f.publisher, ['push', 'origin', 'refs/tags/v0.2.0']);
+  let release = { tag: 'v0.2.0', revision: latest };
+  const updater = f.updater({ channel: 'stable', getRelease: async () => release });
+  await updater.check();
+  assert.equal(updater.getState().phase, 'available');
+  release = { tag: 'v0.2.0', revision: f.first };
+  await updater.install(latest);
+  assert.equal(updater.getState().phase, 'error');
+  assert.equal(await f.git(f.local, ['rev-parse', 'HEAD']), f.first);
+  await updater.check();
+  assert.equal(updater.getState().phase, 'error');
+  release = { tag: 'v0.2.0', revision: latest };
+  await updater.check(); await updater.install(latest);
+  assert.equal(updater.getState().phase, 'updated');
+});
+
+test('stable is the default and does not fall back to main when the release is unavailable', async t => {
+  const f = await fixture(t);
+  await f.publish();
+  const updater = createUpdater({ root: f.local, repository: f.remote, getRelease: async () => { throw new Error('release unavailable'); } });
+  await updater.check();
+  assert.equal(updater.getState().channel, 'stable');
+  assert.equal(updater.getState().phase, 'error');
+  assert.equal(await f.git(f.local, ['rev-parse', 'HEAD']), f.first);
 });
