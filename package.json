@@ -38,7 +38,7 @@
     "@vitejs/plugin-rsc": "0.5.37",
     "oxfmt": "0.61.0",
     "oxlint": "1.76.0",
-    "oxlint-tsgolint": "7.0.2001",
+    "oxlint-tsgolint": "7.0.2009",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
     "vite": "8.4.4"
