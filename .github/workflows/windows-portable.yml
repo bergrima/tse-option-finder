@@ -51,7 +51,7 @@ jobs:
           name: OptionFinder-windows-x64
           path: download
       - name: Attest the tested portable archive
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: download/OptionFinder-windows-x64.zip
       - name: Publish without replacing release assets
